@@ -1,4 +1,4 @@
-import { CHECK_NAMES, COMPLIANCE_MODULES, FRAMEWORKS, type ComplianceModule, type ComplianceSelection, type FailOn, type Framework } from './types';
+import { CHECK_NAMES, COMPLIANCE_MODULES, FRAMEWORKS, type ComplianceSelection, type FailOn, type Framework } from './types';
 
 export function parseFailOn(v: string | undefined): FailOn {
   const s = (v ?? '').trim().toLowerCase() || 'critical';

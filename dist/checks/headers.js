@@ -24,7 +24,7 @@ function cookieFindings(cookies, isHttps, url) {
                 out.push({
                     id: 'headers/cookie-flags', category: 'headers', severity: 'info',
                     title: `Salesforce cookie \`${name}\` is script-readable (no HttpOnly)`,
-                    detail: `Set-Cookie from ${url}: Salesforce platform cookies like this one are read by page scripts by design.`,
+                    detail: 'Salesforce platform cookies like this one are read by page scripts by design.',
                     remediation: 'No action needed unless you see it on a non-Salesforce page. The session cookie `sid` is the one that must be HttpOnly.',
                     location: `${url} cookie:${name}`,
                 });
@@ -42,7 +42,9 @@ function cookieFindings(cookies, isHttps, url) {
             out.push({
                 id: `headers/cookie-flags`, category: 'headers', severity: 'warning',
                 title: `Cookie \`${name}\` is missing ${problems.join(', ')}`,
-                detail: `Set-Cookie from ${url} lacks: ${problems.join(', ')}.`,
+                detail: `The cookie is set without: ${problems.join(', ')}.`,
+                // The wording a 1.7.1 baseline holds, so that it still matches.
+                was: `Set-Cookie from ${url} lacks: ${problems.join(', ')}.`,
                 remediation: name.toLowerCase() === 'sid' && problems.includes('HttpOnly')
                     ? 'In Salesforce Setup open Session Settings and enable "Require HttpOnly attribute"; also keep "Require secure connections (HTTPS)" on.'
                     : `Set the cookie with \`HttpOnly; Secure; SameSite=Lax\` (or Strict) in your framework's session/cookie config.`,
@@ -52,15 +54,12 @@ function cookieFindings(cookies, isHttps, url) {
     }
     return out;
 }
-const checkHeaders = async (ctx) => {
-    const desktop = ctx.visits[0];
-    const h = desktop.mainHeaders;
-    const isHttps = ctx.origin.startsWith('https:');
-    const out = [];
+/** The security headers of one document. */
+function judge(h, isHttps) {
+    const missing = [];
     const ok = [];
-    const url = ctx.targetUrl;
     const csp = h['content-security-policy'];
-    const add = (id, title, detail, remediation) => out.push({ id: `headers/${id}`, category: 'headers', severity: 'warning', title, detail, remediation, location: url });
+    const add = (id, title, detail, remediation) => missing.push({ id: `headers/${id}`, severity: 'warning', title, detail, remediation });
     if (!csp) {
         add('csp-missing', 'Content-Security-Policy header missing', 'No CSP on the main document, so injected scripts run unrestricted.', "Send `Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'` and tighten for your CDNs.");
     }
@@ -71,7 +70,7 @@ const checkHeaders = async (ctx) => {
         const overHttp = !isHttps;
         add('hsts-missing', 'Strict-Transport-Security header missing', overHttp ? 'Target is served over plain HTTP (HSTS only takes effect over HTTPS) - verify this on the HTTPS deployment.' : 'Browsers can be downgraded to HTTP on first visit.', 'Send `Strict-Transport-Security: max-age=31536000; includeSubDomains` from your HTTPS origin.');
         if (overHttp)
-            out[out.length - 1].severity = 'info';
+            missing[missing.length - 1].severity = 'info';
     }
     else {
         const age = Number(/max-age=(\d+)/i.exec(hsts)?.[1] ?? 0);
@@ -95,6 +94,41 @@ const checkHeaders = async (ctx) => {
     }
     else
         ok.push('Referrer-Policy');
+    return { missing, ok };
+}
+/**
+ * Every page that was served as a web page by this site, not only the first: a server or a framework can leave a header off
+ * one route. Error pages and pages that ended on another site are not judged.
+ */
+function pageHeaders(ctx, isHttps) {
+    const entry = ctx.visits[0];
+    const others = ctx.visits.filter((v) => v !== entry && !v.isEntry && v.name === 'desktop' && v.mainStatus < 400
+        && /html/i.test(v.mainHeaders['content-type'] ?? '') && (0, origin_1.isSameOrigin)(v.url, ctx.origin));
+    // One finding per page, so the allowlist can drop one page and keep the rest. The scanner merges them afterwards.
+    const findings = [];
+    let ok;
+    for (const visit of [entry, ...others]) {
+        const judged = judge(visit.mainHeaders, isHttps);
+        ok = ok ? ok.filter((name) => judged.ok.includes(name)) : judged.ok;
+        for (const finding of judged.missing) {
+            findings.push({
+                ...finding, category: 'headers',
+                // One page needs no list: the scanner places it, as before.
+                ...(others.length ? { routes: [visit.route] } : {}),
+                // The entry page keeps the address the user typed, so a saved baseline still matches it.
+                location: visit === entry ? ctx.targetUrl : visit.route,
+            });
+        }
+    }
+    return { ok: ok ?? [], findings };
+}
+const checkHeaders = async (ctx) => {
+    const desktop = ctx.visits[0];
+    const isHttps = ctx.origin.startsWith('https:');
+    const url = ctx.targetUrl;
+    const pages = pageHeaders(ctx, isHttps);
+    const out = pages.findings;
+    const ok = pages.ok;
     // Cookies from the main document and any same-origin response we observed.
     const cookies = [...desktop.mainSetCookies];
     for (const r of ctx.resources())

@@ -34,6 +34,11 @@ const siteWide = (rule: string) => /^(?:cors|api|access)\//.test(rule) || (rule.
 const ruleOf = (id: string) => id.replace(/^(layout\/.+)-(?:desktop|mobile)$/, '$1');
 /** Site-wide, but only seen if a page that makes the call is loaded. Headers come with every start page. */
 const fromPageCalls = (rule: string) => /^(?:cors|api|access)\//.test(rule);
+/**
+ * A security header left off a page. On the start page it speaks for the whole site. On another page it is kept under that
+ * page, so it is not called gone until that page is read again.
+ */
+const missingHeader = (rule: string) => /^headers\/(?:csp-missing|hsts-missing|hsts-weak|xfo-missing|xcto-missing|referrer-policy-missing)$/.test(rule);
 const rank = (s: Severity) => (s === 'critical' ? 2 : s === 'warning' ? 1 : 0);
 /** A finding that says Bydor itself fell short is never accepted as known. */
 const canBeKnown = (f: Finding) => rank(f.severity) > 0 && f.id !== 'scan/failed' && !f.id.endsWith('/check-error');
@@ -81,6 +86,15 @@ const hashOf = (text: string) => createHash('sha256').update(text).digest('hex')
 
 interface Unit { page: string; hash: string; what: string }
 
+/** Swaps the text an earlier Bydor gave a finding for one fingerprint per page it is on. */
+export function sealEarlier({ was, ...f }: Finding, targetUrl: string): Finding {
+  if (!was) return f;
+  let origins: string[] = [];
+  try { origins = [new URL(targetUrl).origin]; } catch { /* not an address */ }
+  const pages = f.routes?.length ? f.routes : [targetUrl];
+  return { ...f, earlier: pages.map((page) => ({ page, hash: hashOf(cleanPlace(was, [page], origins)) })) };
+}
+
 function unitsOf(f: Finding, result: ScanResult, origins: string[]): Unit[] {
   const rule = ruleOf(f.id);
   const places = f.items?.length ? f.items : [{ what: f.detail, pages: f.routes }];
@@ -88,7 +102,7 @@ function unitsOf(f: Finding, result: ScanResult, origins: string[]): Unit[] {
     const urls = place.pages?.length ? place.pages : f.routes?.length ? f.routes : [result.targetUrl];
     return urls.map((url) => {
       // A site-wide problem quotes the addresses it was seen at, such as an API's, so all of them are its own.
-      const site = siteWide(rule);
+      const site = siteWide(rule) && !(missingHeader(rule) && pagePath(url, origins) !== pagePath(result.pages[0] ?? result.targetUrl, origins));
       return { page: site ? SITE : pagePath(url, origins), hash: hashOf(cleanPlace(place.what, site ? urls : [url], origins)), what: place.what };
     });
   });
@@ -163,15 +177,20 @@ export function compareWithBaseline(result: ScanResult, baseline: Baseline, conf
     }
   }
   const scannedBefore = new Set(baseline.pages);
+  // This page's text is the same as when an earlier Bydor saved it: nothing about it has changed.
+  const knownAsBefore = (f: Finding, rule: string, page: string) => !!f.earlier?.some((e) => (page === SITE || pagePath(e.page, origins) === page)
+    && (exact.get(JSON.stringify([rule, page, e.hash])) ?? 0) >= rank(f.severity));
   const findings = result.findings.map((f): Finding => {
     if (rank(f.severity) === 0) return f;
     if (!canBeKnown(f)) return { ...f, baseline: 'new' };
     const rule = ruleOf(f.id);
     const fresh = unitsOf(f, result, origins).filter((u) => {
       const seen = exact.get(JSON.stringify([rule, u.page, u.hash]))
+        // The start page lacked this header when the baseline was saved, so the site lacked it.
+        ?? (missingHeader(rule) ? exact.get(JSON.stringify([rule, SITE, u.hash])) : undefined)
         // A page the baseline never looked at, with a problem it knows from elsewhere: a shared template.
         ?? (u.page !== SITE && !scannedBefore.has(u.page) ? anywhere.get(JSON.stringify([rule, u.hash])) : undefined);
-      return (seen ?? 0) < rank(f.severity);
+      return (seen ?? 0) < rank(f.severity) && !knownAsBefore(f, rule, u.page);
     });
     return fresh.length ? { ...f, baseline: 'new', newPlaces: [...new Set(fresh.map((u) => u.what))] } : { ...f, baseline: 'known' };
   });
@@ -179,7 +198,12 @@ export function compareWithBaseline(result: ScanResult, baseline: Baseline, conf
   // Allowlisted findings are still on the site, so they are never reported as gone.
   const present = new Set<string>();
   for (const f of [...result.findings, ...(result.suppressed ?? [])]) {
-    if (rank(f.severity) > 0) for (const u of unitsOf(f, result, origins)) present.add(JSON.stringify([ruleOf(f.id), u.page, u.hash]));
+    // Listed as information is still there, so it is never reported as gone.
+    if (f.severity !== 'pass') for (const u of [...unitsOf(f, result, origins), ...(f.earlier ?? []).map((e) => ({ page: siteWide(ruleOf(f.id)) ? SITE : pagePath(e.page, origins), hash: e.hash }))]) {
+      present.add(JSON.stringify([ruleOf(f.id), u.page, u.hash]));
+      // Still missing anywhere means the site still has it, even if the start page was fixed.
+      if (missingHeader(ruleOf(f.id))) present.add(JSON.stringify([ruleOf(f.id), SITE, u.hash]));
+    }
   }
   const scannedNow = new Set(pagesOf(result, origins));
   const unread = new Set(result.findings.filter((f) => /^layout\/(?:main-status|access-refused|page-unreachable)$/.test(f.id))

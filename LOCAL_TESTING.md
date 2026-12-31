@@ -41,13 +41,13 @@ Notes: PRs from forks get a read-only token, so the comment is skipped with a wa
 ```powershell
 npm run test:local -- https://preview.example.com --framework web --max-pages 10 --pdf
 ```
-The crawler follows same-origin `<a href>` links, one page at a time. It skips downloads and logout, delete, remove and unsubscribe paths. Routes reachable only through buttons or `#/` hash routing are not discovered; name them with `--page` (repeatable) or `--pages-file`. Headers and CORS are checked once for the origin; headers are read from the entry page.
+The crawler follows same-origin `<a href>` links, one page at a time. It skips downloads and logout, delete, remove and unsubscribe paths. Routes reachable only through buttons or `#/` hash routing are not discovered; name them with `--page` (repeatable) or `--pages-file`. Security headers are checked on every page loaded; CORS is checked once for the origin.
 
 ## 6. Two users and the "not tested" list
 `test-fixture/two-users.ts` is a small app with two users and planted leaks; `npm test` drives it (`test/access.test.ts`). To check your own app, save two sessions and pass `--auth-state` and `--second-auth-state` (see the README). Every report also lists the buttons and forms that were not clicked.
 
 ## Allowlist
-Copy `.bydor.example.json` to `.bydor.json`. `ignoreRules` match finding ids (`*` globs allowed, e.g. `layout/overflow-*`); `ignorePatterns` are regexes tested against a finding's location/title/detail.
+Copy `.bydor.example.json` to `.bydor.json`. `ignoreRules` match finding ids (`*` globs allowed, e.g. `layout/overflow-*`); `ignorePatterns` are regexes tested against a finding's location/title/detail. A finding that lists several addresses or lines is hidden only when a pattern covers all of them, or matches its wording without naming any.
 
 ## What Bydor sends
 - `extra-headers` and `basic-auth` go only to the target origin, never to third-party hosts.

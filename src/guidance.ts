@@ -98,7 +98,7 @@ const CODEBOOK: [RegExp, Guidance][] = [
   // Health data
   [/^hipaa\/phi-in-url-or-console$/, g('Patient-style details appear in a web address or the browser console, where they get logged.', ['Move identifiers out of URLs into a request body or session.', 'Remove console output that prints patient data.'], 'javascript', "fetch('/api/visit', { method: 'POST', body: JSON.stringify({ visitId }) });")],
   [/^hipaa\/third-party-tracker$/, g('Advertising or analytics tools run on a patient page and may receive health-related information.', ['Remove trackers from logged-in and patient pages, or sign a data agreement and configure them not to collect page data.'], 'html', '<!-- no third-party analytics on /patient/* pages -->')],
-  [/^hipaa\/cacheable-portal-page$/, g('A page with private information can be stored in shared or browser caches.', ['Send Cache-Control: no-store on logged-in pages.'], 'http', 'Cache-Control: no-store')],
+  [/^hipaa\/cacheable-portal-page$/, g('If a page shows private information, shared or browser caches may keep a copy.', ['Send Cache-Control: no-store on logged-in and patient pages.'], 'http', 'Cache-Control: no-store')],
   [/^hipaa\/ok$/, NOTHING('No patient-portal problems were found.')],
   [/^gdpr\/pre-consent-tracker$/, g('Tracking tools start before the visitor agrees, which privacy law does not allow.', ['Load analytics and ad scripts only after the visitor accepts the consent banner.'], 'javascript', "consent.onAccept(() => { const s = document.createElement('script'); s.src = 'https://analytics.example.com/a.js'; document.head.append(s); });")],
   [/^gdpr\/ok$/, NOTHING('No tracking before consent was found.')],

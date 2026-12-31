@@ -42,11 +42,16 @@ function combine(group) {
     const title = bothScreens ? `${sameTitle(first.title)} on desktop and mobile`
         : group.every((f) => f.title === first.title) ? first.title : (0, titles_1.problemTitle)(first.title);
     const location = unique(group.flatMap((f) => f.location?.split(' ') ?? [])).join(' ') || undefined;
-    return { ...first, title, routes, location, items, detail: items.map((i) => i.what).join('\n') };
+    // Each fingerprint names its own page, so a merged finding can keep them all.
+    const earlier = [...new Map(group.flatMap((f) => f.earlier ?? []).map((e) => [JSON.stringify(e), e])).values()];
+    return { ...first, title, routes, location, items, detail: items.map((i) => i.what).join('\n'), ...(earlier.length ? { earlier } : {}) };
 }
 function mergeFindings(findings, pages = 1) {
     const groups = new Map();
-    for (const f of pages > 1 ? findings.map(withoutOwnAddress) : findings) {
+    // The passed line shows only when the check listed nothing on any page.
+    const hipaaListed = findings.some((f) => f.category === 'hipaa' && f.severity !== 'pass');
+    const shown = hipaaListed ? findings.filter((f) => f.id !== 'hipaa/ok') : findings;
+    for (const f of pages > 1 ? shown.map(withoutOwnAddress) : shown) {
         const key = JSON.stringify(f.severity === 'pass' ? [f.id, f.title]
             : [f.id.replace(LAYOUT_SCREEN, '$1'), f.severity, sameTitle(f.title), f.remediation]);
         groups.set(key, [...(groups.get(key) ?? []), f]);

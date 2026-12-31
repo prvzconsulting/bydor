@@ -24,11 +24,14 @@ const scanner_1 = require("./scanner");
 const types_1 = require("./types");
 exports.SCAN_REPORT_VERSION = 1;
 const ORDER = { critical: 0, warning: 1, info: 2, pass: 3 };
+/** Among findings of one severity: something already leaked comes first, then other security holes, then the rest. */
+const urgency = (id) => (/^secrets\/|^headers\/exposed-(?:env|git)$|^api\/sensitive-field-leak$|^cors\/unauth-secrets$/.test(id) ? 0
+    : /^(?:access|api|cors|dom|payment)\/|^hipaa\/phi-/.test(id) ? 1 : 2);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Adds guidance to every finding and builds the summary. Pure: used by `runScan` and by tests. */
 function buildReport(result, scannedAt = new Date()) {
     const findings = [...result.findings]
-        .sort((a, b) => ORDER[a.severity] - ORDER[b.severity])
+        .sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || urgency(a.id) - urgency(b.id))
         .map((f) => {
         const cat = types_1.CATEGORIES[f.category];
         const guide = (0, guidance_1.guidanceFor)(f);

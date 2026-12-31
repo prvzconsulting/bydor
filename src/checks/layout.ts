@@ -33,7 +33,13 @@ function imageList(sources: string[], origin: string): string {
 async function measure(visit: Visit): Promise<Metrics> {
   const { page } = visit;
   // Encourage lazy images to load before measuring.
-  await withTimeout(page.evaluate(() => document.querySelectorAll('img[loading="lazy"]').forEach((i) => ((i as HTMLImageElement).loading = 'eager'))), 5_000).catch(() => {});
+  await withTimeout(page.evaluate(() => {
+    const roots: (Document | ShadowRoot)[] = [document];
+    for (let i = 0; i < roots.length; i++) {
+      roots[i].querySelectorAll('*').forEach((el) => { if (el.shadowRoot) roots.push(el.shadowRoot); });
+      roots[i].querySelectorAll('img[loading="lazy"]').forEach((img) => ((img as HTMLImageElement).loading = 'eager'));
+    }
+  }), 5_000).catch(() => {});
   await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => {});
 
   return withTimeout(page.evaluate(() => {
@@ -99,7 +105,10 @@ async function measure(visit: Visit): Promise<Metrics> {
     }
     window.scrollTo(0, 0);
 
-    const brokenImages = Array.from(document.images)
+    // Web components keep their images in shadow roots, which document.images does not see.
+    const roots: (Document | ShadowRoot)[] = [document];
+    for (let i = 0; i < roots.length; i++) roots[i].querySelectorAll('*').forEach((el) => { if (el.shadowRoot) roots.push(el.shadowRoot); });
+    const brokenImages = roots.flatMap((root) => Array.from(root.querySelectorAll('img')))
       .filter((i) => i.complete && i.naturalWidth === 0 && (i.currentSrc || i.src))
       .map((i) => i.currentSrc || i.src);
 
@@ -223,7 +232,9 @@ export const checkLayout: Check = async (ctx) => {
         location: loc(v),
       });
     }
-    const errs = [...v.pageErrors.map((e) => `uncaught: ${redactText(e, v.cookies)}`), ...v.consoleErrors.map((e) => `console.error: ${redactText(e, v.cookies)}`)];
+    // Bydor asked for that file itself (see prepareUi5). Errors that name it are left out; every other error stays.
+    const own = (e: string) => !!v.ui5?.askedRecordReplay && /sap\/ui\/test\/RecordReplay\b/.test(e);
+    const errs = [...v.pageErrors.filter((e) => !own(e)).map((e) => `uncaught: ${redactText(e, v.cookies)}`), ...v.consoleErrors.filter((e) => !own(e)).map((e) => `console.error: ${redactText(e, v.cookies)}`)];
     if (errs.length) {
       out.push({
         id: `layout/console-errors-${v.name}`, category: 'layout', severity: 'warning',

@@ -28,6 +28,7 @@ const salesforce_hygiene_1 = require("./checks/salesforce-hygiene");
 const ai_hygiene_1 = require("./checks/ai-hygiene");
 const options_2 = require("./options");
 const phi_mask_1 = require("./utils/phi-mask");
+const baseline_1 = require("./baseline");
 const async_1 = require("./utils/async");
 const origin_1 = require("./utils/origin");
 const network_guard_1 = require("./utils/network-guard");
@@ -239,11 +240,13 @@ function collectResources(visits) {
         }
     return [...seen.values()];
 }
-function scrubFinding(f, secrets) {
+function scrubFinding(f, secrets, targetUrl) {
     const s = (t) => (0, auth_1.scrub)(t, secrets);
     // Credentials first, then patient identifiers and card numbers, whichever check produced the text.
-    return (0, phi_mask_1.maskFinding)({ ...f, title: s(f.title), detail: s(f.detail), remediation: s(f.remediation), location: f.location && s(f.location), routes: f.routes?.map(s),
+    const clean = (0, phi_mask_1.maskFinding)({ ...f, title: s(f.title), detail: s(f.detail), remediation: s(f.remediation), location: f.location && s(f.location), routes: f.routes?.map(s),
         items: f.items?.map((i) => ({ what: s(i.what), pages: i.pages?.map(s) })) });
+    // Masked like the rest first: the fingerprint has to match text an earlier scan saved after masking.
+    return (0, baseline_1.sealEarlier)({ ...clean, ...(f.was ? { was: (0, phi_mask_1.maskSensitive)(s(f.was)) } : {}) }, (0, phi_mask_1.maskSensitive)(s(targetUrl)));
 }
 async function runScan(input) {
     const listed = input.pages?.length ? (0, crawler_1.listedPages)(input.targetUrl, input.pages) : [];
@@ -536,7 +539,7 @@ async function scan(opts, secrets, signal) {
             for (const v of visits)
                 await closeVisit(v);
             allVisits.push(...visits);
-            opts.onPage?.({ done: pages.length, max: maxPages, findings: (0, merge_1.mergeFindings)((0, config_1.applyConfig)(found, opts.config).kept.map((f) => scrubFinding(f, secrets)), pages.length) });
+            opts.onPage?.({ done: pages.length, max: maxPages, findings: (0, merge_1.mergeFindings)((0, config_1.applyConfig)(found, opts.config).kept.map((f) => scrubFinding(f, secrets, opts.targetUrl)), pages.length) });
         }
         // The second user browses on their own from the start page, so what their own pages show is known to be theirs or shared.
         let accessRan = false;
@@ -580,11 +583,11 @@ async function scan(opts, secrets, signal) {
         secrets.push(...(await refreshedSessionSecrets(contexts)));
         // Allowlist first, so ignoring one route does not hide the same issue on another.
         const { kept, ignored } = (0, config_1.applyConfig)(found, opts.config);
-        const suppressed = found.filter((f) => !kept.includes(f)).map((f) => scrubFinding(f, secrets));
+        const suppressed = found.filter((f) => !kept.includes(f)).map((f) => scrubFinding(f, secrets, opts.targetUrl));
         const checksRun = [...pageChecks, ...SITE_CHECKS.filter(wanted)].map((c) => c.name).concat(accessRan ? ['access'] : []).filter((n) => !failedChecks.has(n));
         const notClicked = controls.map((c) => ({ page: (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(c.page, secrets)), ...(0, untested_1.pageControls)(c.screens, (name) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(name, secrets))) }))
             .filter((c) => c.buttons.length || c.forms.length);
-        return { ...(notClicked.length && !performanceOnly ? { notClicked } : {}), checksRun, ...(suppressed.length ? { suppressed } : {}), ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: (0, performance_1.performanceChecked)(frameworks) } : {}), targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: (0, merge_1.mergeFindings)(kept.map((f) => scrubFinding(f, secrets)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
+        return { ...(notClicked.length && !performanceOnly ? { notClicked } : {}), checksRun, ...(suppressed.length ? { suppressed } : {}), ...(opts.auth ? { signedIn: true } : {}), ...(performanceOnly ? { performanceOnly: true } : {}), ...(perf && !off.has('performance') ? { performanceChecked: (0, performance_1.performanceChecked)(frameworks) } : {}), targetUrl: (0, phi_mask_1.maskSensitive)(opts.targetUrl), pages: pages.map((p) => (0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(p, secrets))), findings: (0, merge_1.mergeFindings)(kept.map((f) => scrubFinding(f, secrets, opts.targetUrl)), pages.length), ignoredCount: ignored, durationMs: Date.now() - started, screens: [...new Set(allVisits.map((v) => v.name))],
             ...(listed.size ? { pageSelection: listedSelection(listed.size, maxPages) } : maxPages > 1 ? { pageSelection: pageSelection(maxPages, frontier.coverage()) } : {}) };
     }
     finally {

@@ -26,7 +26,14 @@ function imageList(sources, origin) {
 async function measure(visit) {
     const { page } = visit;
     // Encourage lazy images to load before measuring.
-    await (0, async_1.withTimeout)(page.evaluate(() => document.querySelectorAll('img[loading="lazy"]').forEach((i) => (i.loading = 'eager'))), 5_000).catch(() => { });
+    await (0, async_1.withTimeout)(page.evaluate(() => {
+        const roots = [document];
+        for (let i = 0; i < roots.length; i++) {
+            roots[i].querySelectorAll('*').forEach((el) => { if (el.shadowRoot)
+                roots.push(el.shadowRoot); });
+            roots[i].querySelectorAll('img[loading="lazy"]').forEach((img) => (img.loading = 'eager'));
+        }
+    }), 5_000).catch(() => { });
     await page.waitForLoadState('networkidle', { timeout: 3000 }).catch(() => { });
     return (0, async_1.withTimeout)(page.evaluate(() => {
         const describe = (el) => {
@@ -97,7 +104,12 @@ async function measure(visit) {
             obscured.push(`${describe(h)} is ${other ? 'overlapped by' : 'covered by'} ${describe(other ?? top)}`);
         }
         window.scrollTo(0, 0);
-        const brokenImages = Array.from(document.images)
+        // Web components keep their images in shadow roots, which document.images does not see.
+        const roots = [document];
+        for (let i = 0; i < roots.length; i++)
+            roots[i].querySelectorAll('*').forEach((el) => { if (el.shadowRoot)
+                roots.push(el.shadowRoot); });
+        const brokenImages = roots.flatMap((root) => Array.from(root.querySelectorAll('img')))
             .filter((i) => i.complete && i.naturalWidth === 0 && (i.currentSrc || i.src))
             .map((i) => i.currentSrc || i.src);
         return {
@@ -218,7 +230,9 @@ const checkLayout = async (ctx) => {
                 location: loc(v),
             });
         }
-        const errs = [...v.pageErrors.map((e) => `uncaught: ${(0, secrets_1.redactText)(e, v.cookies)}`), ...v.consoleErrors.map((e) => `console.error: ${(0, secrets_1.redactText)(e, v.cookies)}`)];
+        // Bydor asked for that file itself (see prepareUi5). Errors that name it are left out; every other error stays.
+        const own = (e) => !!v.ui5?.askedRecordReplay && /sap\/ui\/test\/RecordReplay\b/.test(e);
+        const errs = [...v.pageErrors.filter((e) => !own(e)).map((e) => `uncaught: ${(0, secrets_1.redactText)(e, v.cookies)}`), ...v.consoleErrors.filter((e) => !own(e)).map((e) => `console.error: ${(0, secrets_1.redactText)(e, v.cookies)}`)];
         if (errs.length) {
             out.push({
                 id: `layout/console-errors-${v.name}`, category: 'layout', severity: 'warning',

@@ -13,10 +13,10 @@ This is the report for a small demo site with problems planted on purpose ([test
 - **What the browser should not have:** [source maps, libraries with published holes, personal details in the page, trackers that ignore the US opt-out signal](#exposure-checks).
 - **Secrets:** server keys in loaded code and API responses, secrets or cookies logged to the console, credentials in request URLs ([what is and is not detected](#secret-detection)).
 - **DOM & XSS:** URL values reaching HTML or code execution sinks, unsafe script/iframe sources, `postMessage` misuse, `javascript:` links. This is high-confidence static analysis of inline and first-party scripts, not a full audit.
-- **Headers & exposure:** CSP, HSTS, framing, cookie flags, `/.env`, `/.git`, API docs.
+- **Headers & exposure:** CSP, HSTS, framing and the other security headers on every page the scan loads, cookie flags, `/.env`, `/.git`, API docs.
 - **CORS & API data:** permissive CORS and unauthenticated sensitive JSON.
 - **API QA:** OpenAPI endpoints that answer without authentication, sensitive fields in responses, cache/content-type hygiene, GraphQL introspection.
-- **Layout & runtime:** desktop and mobile overflow, obscured controls, broken images, console and 5xx errors. A control is not called obscured when it is in a closed section, behind an open pop-up window, or a "Skip to content" link waiting for keyboard focus.
+- **Layout & runtime:** desktop and mobile overflow, obscured controls, broken images (inside web components too), console and 5xx errors. A control is not called obscured when it is in a closed section, behind an open pop-up window, or a "Skip to content" link waiting for keyboard focus.
 - **Compliance hygiene:** PCI-DSS checkout, HIPAA patient portal, GDPR pre-consent tracking and WCAG 2.x accessibility via axe-core, with PHI and card masking ([below](#compliance-hygiene-checks)).
 - **Salesforce Experience Cloud / LWC:** with `framework: salesforce`, strictly passive checks of what a visitor's browser receives: exposed Apex controller names, guest-readable record payloads, verbose errors, debug mode, weak CSP and record IDs leaking to trackers ([below](#salesforce-experience-cloud--lwc-hygiene)).
 - **AI / LLM integrations:** with `framework: ai`, strictly passive: provider keys sent from the browser or kept in storage, AI endpoints anyone can call, visible system prompts, raw provider errors and model output rendered as HTML ([below](#ai--llm-integration-hygiene)).
@@ -204,7 +204,7 @@ npm run test:local -- https://shop.example.com --framework pci,gdpr     # checko
 npm run test:local -- https://portal.example.com --framework hipaa,wcag # patient portal and accessibility
 ```
 
-These run only when named in `framework` (`pci`, `hipaa`, `gdpr`, `wcag`), and a named check treats **every** page as in scope.
+These run only when named in `framework` (`pci`, `hipaa`, `gdpr`, `wcag`), and a named check treats **every** page as in scope. The one exception is HIPAA caching: a page is a patient page when its address has `patient`, `portal`, `intake`, `appointment`, `telehealth` or `ehr`, or starts `/health`, `/medical`, `/clinic` or `/chart`, and so is every page of a signed-in scan. Other pages that can be cached are listed for information only, so list your private pages under such addresses or scan signed in.
 
 | Finding | Severity | When |
 |---|---|---|
@@ -213,7 +213,7 @@ These run only when named in `framework` (`pci`, `hipaa`, `gdpr`, `wcag`), and a
 | `payment/checkout-csp-or-sri` | Warning | A page with a payment SDK has no restrictive `script-src`, or third-party scripts without `integrity` |
 | `hipaa/phi-in-url-or-console` | Critical | `ssn`, `mrn`, `dob`, `patient_id`, `diagnosis`, `icd10`, `prescription` or `insurance_id` with a value, or an SSN-shaped value (`XXX-XX-XXXX`), in a URL or the console. Values are never reported |
 | `hipaa/third-party-tracker` | Warning | Google Analytics/Tag Manager, Meta, DoubleClick, TikTok, Hotjar, Mixpanel or Segment requests on a signed-in page or a portal route (`/patient`, `/portal`, `/ehr`, `/clinic`, `/medical`, `/intake`, `/health`, `/chart`, `/appointment`, `/telehealth`) |
-| `hipaa/cacheable-portal-page` | Warning | Such a page or its data lacks `Cache-Control: no-store` |
+| `hipaa/cacheable-portal-page` | Warning (Info for other pages) | A patient page, or data it loads, lacks `Cache-Control: no-store`. Any other page without it is listed as information |
 | `gdpr/pre-consent-tracker` | Warning | Analytics or ad requests (Google Analytics, Meta, TikTok, DoubleClick, Clarity, Hotjar) or tracking cookies (`_ga`, `_gid`, `_fbp`, `_fbc`, `_tt_enable_cookie`, `hubspotutk`, `ajs_anonymous_id`, …) before any consent. Essential cookies (`__Host-*`, `csrf*`, `session*`, `next-auth*`, `sb-*`, `cf_clearance`) are never flagged |
 | `a11y/wcag-violation` | Critical / Warning | An axe-core rule for WCAG 2.0, 2.1 or 2.2 level A or AA failed on the desktop page. axe impact `critical` is a Critical finding, `serious` a Warning, and `moderate` or `minor` Info, which never fails the gate. Each finding lists the rule ID, impact, selectors and the help URL |
 
@@ -356,7 +356,7 @@ A few checks (HSTS on https, third-party trackers, CORS with secrets, payment mi
 
 ## Multi-page scans
 
-`--max-pages <n>` follows same-origin links from the entry page and scans up to `n` pages, one at a time. Every finding lists the routes it occurred on. The same problem on several pages, or on desktop and mobile, is reported once, with every element and the pages it was found on. Problems that need different fixes are separate findings. The default is 1, which keeps PR checks fast.
+`--max-pages <n>` follows same-origin links from the entry page, including links inside web components (open shadow roots), and scans up to `n` pages, one at a time. Every finding lists the routes it occurred on. The same problem on several pages, or on desktop and mobile, is reported once, with every element and the pages it was found on. Problems that need different fixes are separate findings. The default is 1, which keeps PR checks fast.
 
 When there are more links than the limit, pages are chosen by **page type**, so hundreds of articles do not use it all up. Addresses with the same pattern are one type (`/quote/*`, `/markets/article/*`): an ID, a code or a headline counts as `*`, as do ten or more different names under one section. One page of each type found is scanned before a second of any. Top-level pages go first, then the types with the most addresses, then the one found first, so the same links give the same pages. The report says how many of the types found were covered. Pages of one type can still differ.
 

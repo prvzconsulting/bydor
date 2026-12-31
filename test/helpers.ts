@@ -35,7 +35,7 @@ export const html = (res: http.ServerResponse, body: string, headers: http.Outgo
   res.end(body);
 };
 
-export interface ScanOpts { framework?: Framework | Framework[]; disabledChecks?: string[]; log?: (m: string) => void; maxPages?: number; fast?: boolean; blockPrivateNetworks?: boolean }
+export interface ScanOpts { config?: typeof config; framework?: Framework | Framework[]; disabledChecks?: string[]; log?: (m: string) => void; maxPages?: number; fast?: boolean; blockPrivateNetworks?: boolean }
 
 /** Serves `routes` (path -> handler) and scans `path`. Always closes the server. */
 export async function scanRoutes(routes: Record<string, Handler>, path: string, opts: ScanOpts = {}): Promise<{ result: ScanResult; fixture: Fixture }> {

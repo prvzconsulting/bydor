@@ -91,7 +91,7 @@ test('e2e: the command line takes --page and --pages-file', async () => {
     assert.equal(code, 0);
     const pages = (JSON.parse(fs.readFileSync(json, 'utf8')) as { pages: string[] }).pages.map((p) => p.slice(s.origin.length));
     assert.deepEqual(pages, ['/', '/one', '/app#/wide', '/#/narrow']);
-  } finally { s.server.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { s.server.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });
 
 test('e2e: signed in, a listed address that shows a sign-in form is reported', async () => {

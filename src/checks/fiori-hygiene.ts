@@ -98,6 +98,8 @@ export async function prepareUi5(visit: Visit, forced: boolean, timeoutMs = UI5_
     };
 
     // The official "wait until UI5 is idle" API, used when the runtime offers it.
+    // Asking for it can fail on a site that does not serve the file; that error is then ours, not the site's.
+    let asked = false;
     const req = w.sap?.ui?.require;
     if (typeof req === 'function') {
       await new Promise<void>((resolve) => {
@@ -112,7 +114,7 @@ export async function prepareUi5(visit: Visit, forced: boolean, timeoutMs = UI5_
             else done();
           };
           const loaded = req('sap/ui/test/RecordReplay');
-          if (loaded) use(loaded); else req(['sap/ui/test/RecordReplay'], use);
+          if (loaded) use(loaded); else { asked = true; req(['sap/ui/test/RecordReplay'], use); }
         } catch { done(); }
       });
     }
@@ -120,10 +122,10 @@ export async function prepareUi5(visit: Visit, forced: boolean, timeoutMs = UI5_
     let quiet = 0;
     while (left() > 0) {
       quiet = busy() ? 0 : quiet + 1;
-      if (quiet >= 2) return { settled: true, version: w.sap?.ui?.version };
+      if (quiet >= 2) return { settled: true, version: w.sap?.ui?.version, asked };
       await sleep(100);
     }
-    return { settled: false, version: w.sap?.ui?.version };
+    return { settled: false, version: w.sap?.ui?.version, asked };
   }, { budget: timeoutMs, BUSY: UI5_BUSY_SELECTOR }), timeoutMs + 3_000).catch(() => undefined);
 
   // The view is ready only if OData the page asked for has also answered. Both conditions must hold on two polls in a
@@ -140,7 +142,7 @@ export async function prepareUi5(visit: Visit, forced: boolean, timeoutMs = UI5_
     }
   }
   visit.ui5 = {
-    detected: true, version: outcome?.version ?? seen?.version, settled, waitedMs: Date.now() - started, signals: [...new Set(signals)],
+    detected: true, version: outcome?.version ?? seen?.version, settled, waitedMs: Date.now() - started, askedRecordReplay: outcome?.asked, signals: [...new Set(signals)],
     shell: seen?.shell, pendingOData: pendingODataCount(visit), coreSrc: seen?.coreSrc, debug: [...new Set(debug)], preloadOff: seen?.preloadOff,
   };
 }

@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.checkHipaaHygiene = exports.isPortalRoute = exports.TRACKERS = void 0;
+exports.checkHipaaHygiene = exports.CACHE_RULE = exports.isPortalRoute = exports.TRACKERS = void 0;
 const origin_1 = require("../utils/origin");
 const modes_1 = require("../utils/modes");
 const phi_mask_1 = require("../utils/phi-mask");
@@ -15,6 +15,8 @@ const isPortalRoute = (url) => {
     return parts.some((s) => PORTAL_SEGMENT.test(s)) || PORTAL_AREA.test(parts[0] ?? '');
 };
 exports.isPortalRoute = isPortalRoute;
+/** Said wherever a cache finding is shown, so nobody has to guess why a page is a warning or only listed. */
+exports.CACHE_RULE = 'Bydor treats pages with patient, portal, intake, appointment, telehealth or ehr in the address, or starting /health, /medical, /clinic or /chart, as patient pages, and every page of a signed-in scan.';
 /** PHI parameter names in a URL, including in a page URL passed along as a parameter (as analytics does). */
 function phiParams(url, nested = false) {
     let u;
@@ -40,9 +42,11 @@ const checkHipaaHygiene = async (ctx) => {
     const sensitiveRoute = (0, modes_1.forced)(ctx, 'hipaa') || ctx.authenticated || (0, exports.isPortalRoute)(route);
     const leaks = new Set();
     const trackers = new Set();
-    const cacheable = new Set();
-    // The Salesforce check reports caching for community pages; two warnings for one gap would only add noise.
-    const salesforce = ctx.visits.some((v) => v.salesforce?.detected);
+    const cacheable = new Set(); // every response without no-store, in the order seen
+    const patient = new Set(); // those that belong to a patient page
+    // On a signed-in scan the Salesforce check reports caching for community pages; two warnings for one gap would only add
+    // noise. It does not look when signed out, so then this check must.
+    const salesforce = ctx.authenticated && ctx.visits.some((v) => v.salesforce?.detected);
     for (const visit of ctx.visits) {
         for (const r of visit.requests) {
             const names = r.isTarget ? [] : phiParams(r.url); // the operator typed the target URL
@@ -79,7 +83,10 @@ const checkHipaaHygiene = async (ctx) => {
                 if (json !== undefined && (r.requestHeaders.authorization || r.requestHeaders.cookie || r.requestHeaders['x-api-key'] || (0, sensitive_1.piiFields)(json).length))
                     continue;
             }
-            cacheable.add((0, secrets_1.redactUrl)(r.url.split('?')[0]));
+            const url = (0, secrets_1.redactUrl)(r.url.split('?')[0]);
+            cacheable.add(url);
+            if (ctx.authenticated || (0, exports.isPortalRoute)(visit.url) || (0, exports.isPortalRoute)(r.url))
+                patient.add(url);
         }
     }
     const out = [];
@@ -91,8 +98,17 @@ const checkHipaaHygiene = async (ctx) => {
     if (trackers.size) {
         add('third-party-tracker', 'warning', 'Third-party ad or analytics tracker on a signed-in or patient page', `Loaded from: ${[...trackers].sort().join(', ')}.`, 'Remove these trackers from portal pages, or confirm a business associate agreement covers what they receive.');
     }
-    if (cacheable.size) {
-        add('cacheable-portal-page', 'warning', 'Signed-in or patient responses may be cached', `No \`Cache-Control: no-store\` on: ${list(cacheable)}.`, 'Send `Cache-Control: no-store` on portal pages and the data they load.');
+    const uncached = (s) => `No \`Cache-Control: no-store\` on: ${list(s)}.`;
+    const others = [...cacheable].filter((url) => !patient.has(url));
+    // The wording a 1.7.1 baseline holds, so that it still matches.
+    const was = uncached(cacheable);
+    if (patient.size) {
+        add('cacheable-portal-page', 'warning', 'Signed-in or patient responses may be cached', uncached(patient), `Send \`Cache-Control: no-store\` on portal pages and the data they load. ${exports.CACHE_RULE}`);
+        out[out.length - 1].was = was;
+    }
+    if (others.length) {
+        add('cacheable-portal-page', 'info', 'Other pages can be cached', uncached(others), `If any of these show patient details, send \`Cache-Control: no-store\` on them. ${exports.CACHE_RULE} These are not, so they are listed for information.`);
+        out[out.length - 1].was = was;
     }
     if (!out.length && sensitiveRoute)
         add('ok', 'pass', 'Portal PHI hygiene checks passed', 'No PHI identifiers, ad trackers or cacheable responses seen.', '—');

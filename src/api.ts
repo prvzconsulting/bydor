@@ -13,7 +13,7 @@ import { guidanceFor, type Guidance } from './guidance';
 import { parseBasicAuth, parseDisabledChecks, parseFramework, parseMaxPages, parseTargetUrl } from './options';
 import { runScan as scanSite } from './scanner';
 import type { AuthOptions } from './auth';
-import { CATEGORIES, type BydorConfig, type FailOn, type Finding, type ScanResult, type Severity } from './types';
+import { CATEGORIES, type BydorConfig, type Finding, type ScanResult, type Severity } from './types';
 import type { ScanProgress } from './scanner';
 
 export const SCAN_REPORT_VERSION = 1;
@@ -89,12 +89,15 @@ export interface ScanReport {
 }
 
 const ORDER: Record<Severity, number> = { critical: 0, warning: 1, info: 2, pass: 3 };
+/** Among findings of one severity: something already leaked comes first, then other security holes, then the rest. */
+const urgency = (id: string) => (/^secrets\/|^headers\/exposed-(?:env|git)$|^api\/sensitive-field-leak$|^cors\/unauth-secrets$/.test(id) ? 0
+  : /^(?:access|api|cors|dom|payment)\/|^hipaa\/phi-/.test(id) ? 1 : 2);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Adds guidance to every finding and builds the summary. Pure: used by `runScan` and by tests. */
 export function buildReport(result: ScanResult, scannedAt = new Date()): ScanReport {
   const findings: ReportFinding[] = [...result.findings]
-    .sort((a, b) => ORDER[a.severity] - ORDER[b.severity])
+    .sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || urgency(a.id) - urgency(b.id))
     .map((f) => {
       const cat = CATEGORIES[f.category];
       const guide = guidanceFor(f);

@@ -125,6 +125,8 @@ async function prepareUi5(visit, forced, timeoutMs = exports.UI5_SETTLE_TIMEOUT_
             }
         };
         // The official "wait until UI5 is idle" API, used when the runtime offers it.
+        // Asking for it can fail on a site that does not serve the file; that error is then ours, not the site's.
+        let asked = false;
         const req = w.sap?.ui?.require;
         if (typeof req === 'function') {
             await new Promise((resolve) => {
@@ -143,8 +145,10 @@ async function prepareUi5(visit, forced, timeoutMs = exports.UI5_SETTLE_TIMEOUT_
                     const loaded = req('sap/ui/test/RecordReplay');
                     if (loaded)
                         use(loaded);
-                    else
+                    else {
+                        asked = true;
                         req(['sap/ui/test/RecordReplay'], use);
+                    }
                 }
                 catch {
                     done();
@@ -156,10 +160,10 @@ async function prepareUi5(visit, forced, timeoutMs = exports.UI5_SETTLE_TIMEOUT_
         while (left() > 0) {
             quiet = busy() ? 0 : quiet + 1;
             if (quiet >= 2)
-                return { settled: true, version: w.sap?.ui?.version };
+                return { settled: true, version: w.sap?.ui?.version, asked };
             await sleep(100);
         }
-        return { settled: false, version: w.sap?.ui?.version };
+        return { settled: false, version: w.sap?.ui?.version, asked };
     }, { budget: timeoutMs, BUSY: exports.UI5_BUSY_SELECTOR }), timeoutMs + 3_000).catch(() => undefined);
     // The view is ready only if OData the page asked for has also answered. Both conditions must hold on two polls in a
     // row, inside what is left of the budget. A call that never completes simply runs this out; it never blocks the scan.
@@ -178,7 +182,7 @@ async function prepareUi5(visit, forced, timeoutMs = exports.UI5_SETTLE_TIMEOUT_
         }
     }
     visit.ui5 = {
-        detected: true, version: outcome?.version ?? seen?.version, settled, waitedMs: Date.now() - started, signals: [...new Set(signals)],
+        detected: true, version: outcome?.version ?? seen?.version, settled, waitedMs: Date.now() - started, askedRecordReplay: outcome?.asked, signals: [...new Set(signals)],
         shell: seen?.shell, pendingOData: pendingODataCount(visit), coreSrc: seen?.coreSrc, debug: [...new Set(debug)], preloadOff: seen?.preloadOff,
     };
 }

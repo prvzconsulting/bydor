@@ -180,8 +180,13 @@ export class Frontier {
 }
 
 export async function extractLinks(page: Page): Promise<string[]> {
-  return withTimeout(page.evaluate(() =>
-    Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]:not([download])'))
+  return withTimeout(page.evaluate(() => {
+    // The page's own links first, then those inside web components (open shadow roots), so the order does not change
+    // for sites without them. Every link still goes through crawlableLink, which refuses sign-out, delete and other sites.
+    const roots: (Document | ShadowRoot)[] = [document];
+    for (let i = 0; i < roots.length; i++) roots[i].querySelectorAll('*').forEach((el) => { if (el.shadowRoot) roots.push(el.shadowRoot); });
+    return roots.flatMap((root) => Array.from(root.querySelectorAll<HTMLAnchorElement>('a[href]:not([download])')))
       .map((a) => a.href)
-      .filter((h) => typeof h === 'string')), 10_000);
+      .filter((h) => typeof h === 'string');
+  }), 10_000);
 }

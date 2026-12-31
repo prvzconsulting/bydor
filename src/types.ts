@@ -61,6 +61,8 @@ export interface Ui5State {
   /** The busy indicators cleared (or UI5 was not busy) within the time limit. */
   settled: boolean;
   waitedMs: number;
+  /** Bydor itself asked the page to load sap/ui/test/RecordReplay, so errors about that file are not the site's. */
+  askedRecordReplay?: boolean;
   /** Which independent signals identified UI5, such as `sap.ui.getCore()` or `data-sap-ui-*`. */
   signals?: string[];
   /** `sap.ushell.Container` is present: this is a Fiori Launchpad shell. */
@@ -122,6 +124,10 @@ export interface Finding {
   newPlaces?: string[];
   /** The places behind `detail`, one by one, when there can be several. */
   items?: FindingItem[];
+  /** The text an earlier Bydor gave this finding. The scanner turns it into `earlier`, so it never leaves the scanner. */
+  was?: string;
+  /** Fingerprints of that text, one per page, so that a baseline saved then still matches. They hold no text. */
+  earlier?: { page: string; hash: string }[];
   id: string;
   category: Category;
   severity: Severity;
