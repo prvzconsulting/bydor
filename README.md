@@ -59,6 +59,20 @@ These report what was seen, and say what Bydor cannot know.
 
 The library list is a dated copy of [Retire.js](https://github.com/RetireJS/retire.js)'s data (Apache-2.0, see `data/NOTICE`); refresh it with `node scripts/update-vulnerable-libraries.mjs`.
 
+## When the site does not answer with its page
+
+Bydor judges only what it received as your page. When it receives something else, the report says so, and nothing about that page is judged or shown as passed.
+
+| What comes back | What the report says |
+|---|---|
+| An error or refusal (HTTP 400 to 599) | The status. Exposed secrets and unsafe code in the answer are still reported. Its links are not followed |
+| A rate limit (HTTP 429) on a linked page | The page was not checked. It is not called a broken link |
+| The start page ends up on another site | It was not checked. Scan the address the site really runs on |
+| A sign-in form or HTTP 401 during a signed-in scan | The page was not checked; save the session again |
+| Data instead of a web page at the start address | Checks that need a web page are left out |
+
+A bot-check or waiting page that answers HTTP 200 cannot be told apart from a real page.
+
 ## Choose what to check: `framework`
 
 Every scan names what the site is. Nothing is chosen by detection. The basic checks (secrets, headers, CORS, DOM, API QA, layout and exposure) always run, unless you name only performance; each name adds its own checks.
@@ -332,6 +346,7 @@ const report = await runScan({ targetUrl: 'https://example.com', framework: 'web
 
 Every finding, across Core, Salesforce, SAP Fiori and AI, carries `plainSummary` (one or two sentences for a non-engineer), `howToFix` (ordered steps), `fixSnippet` (`{ language, code }` to start from) and `area`. `verify:coverage` fails if any finding ID has no specific guidance, so a new detector cannot ship without it. `runScan` also takes `pages` (addresses to scan after the target) and, with `auth`, `secondAuth` for the [two-account check](#two-accounts-can-one-user-see-anothers-data); the report's `notClicked` lists the buttons and forms that were not used. `scanFailureReport(url, message)` turns a scan that could not run into the same shape. The CLI writes the same report with `--report-json <file>`.
 
+- `entryOrigins: ['https://example.com']` (`runScan` only) stops the scan when the start page ends up on an origin that is not listed. Use it where someone else chooses the address, such as after checking that they own the site.
 - `blockPrivateNetworks: true` (CLI `--block-private-networks`) refuses a target that resolves to a loopback, private, link-local (cloud metadata) or reserved address, and refuses every connection to one during the scan, redirects and WebSockets included. The browser is sent through a local proxy that connects to the address it checked, so DNS rebinding does not get around it. Because of that proxy, a system or corporate proxy is not used while the option is on. Turn it on for any scan a stranger can start, and as a second layer run the scanner somewhere with no route to your internal ranges. It is off by default because the CLI is usually pointed at staging and local servers.
 - `fast: true` (CLI `--fast`) scans the desktop viewport only and gives every wait for a stalled request or spinner a 5 second ceiling. It is for development, not for the release check.
 

@@ -2,14 +2,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ServerResponse } from 'node:http';
-import { buildReport } from '../src/api';
+import { buildReport, runScan } from '../src/api';
 import { applyConfig } from '../src/config';
 import { checkHipaaHygiene } from '../src/checks/hipaa-hygiene';
 import { mergeFindings } from '../src/merge';
 import { compareWithBaseline, sealEarlier, toBaseline } from '../src/baseline';
 import type { CapturedResponse, Finding, ScanResult, Severity, Visit } from '../src/types';
 import { buildJsonPayload } from '../src/webhook-reporter';
-import { fakeContext, html, noCheckErrors, scanRoutes } from './helpers';
+import { fakeContext, html, noCheckErrors, scanRoutes, serve } from './helpers';
 
 const GOOD = {
   'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
@@ -291,4 +291,29 @@ test('cookies: the finding lists the page that set the cookie, and a 1.7.1 basel
   const after = compareWithBaseline(result, saved);
   assert.equal(byId(after, 'headers/cookie-flags')!.baseline, 'known');
   assert.ok(after.baseline!.entries.filter((e) => e.rule === 'headers/cookie-flags').every((e) => e.state === 'still-present'));
+});
+
+test('entryOrigins: a start page that ends up on another site stops the scan unless that site is allowed', async () => {
+  const other = await serve((_q, res) => html(res, '<!doctype html><title>Other</title><h1>Other</h1>'));
+  const moved = await serve((_q, res) => { res.writeHead(302, { location: `${other.origin}/` }); res.end(); });
+  try {
+    const run = (entryOrigins: string[]) => runScan({ targetUrl: `${moved.origin}/`, framework: 'web', entryOrigins, fast: true });
+    await assert.rejects(run([moved.origin]), /which is not approved/);
+    assert.equal((await run([moved.origin, other.origin])).pages.length, 1);
+  } finally { await moved.close(); await other.close(); }
+});
+
+test('headers: a start page answered with a server error is not judged, and nothing is called fixed', async () => {
+  const good = await scanRoutes({ '/': page('home', without('content-security-policy')) }, '/');
+  const saved = toBaseline(good.result);
+  const { result } = await scanRoutes({ '/': page('starting up', {}, 502) }, '/');
+  assert.ok(byId(result, 'layout/main-status'));
+  assert.deepEqual(result.findings.filter((f) => /^headers\/.*-(missing|weak)$/.test(f.id)), []);
+  assert.doesNotMatch(byId(result, 'headers/ok')?.detail ?? '', /CSP|X-Frame|X-Content-Type|Referrer/);
+  // The two runs are on different ports; a baseline keeps no host.
+  const entry = compareWithBaseline(result, saved).baseline!.entries.find((e) => e.rule === 'headers/csp-missing')!;
+  assert.equal(entry.state, 'not-rechecked');
+  const cookie: Finding = { id: 'headers/cookie-flags', category: 'headers', severity: 'warning', title: 't', detail: 'd', remediation: 'r', routes: [`${HOST}/`] };
+  const down: Finding = { id: 'layout/main-status', category: 'layout', severity: 'critical', title: 't', detail: 'd', remediation: 'r', routes: [`${HOST}/`] };
+  assert.deepEqual(states(compareWithBaseline(scanned([down], ['/']), toBaseline(scanned([cookie], ['/'])))), ['not-rechecked:whole site']);
 });

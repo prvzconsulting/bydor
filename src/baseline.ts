@@ -206,16 +206,18 @@ export function compareWithBaseline(result: ScanResult, baseline: Baseline, conf
     }
   }
   const scannedNow = new Set(pagesOf(result, origins));
-  const unread = new Set(result.findings.filter((f) => /^layout\/(?:main-status|access-refused|page-unreachable)$/.test(f.id))
+  const unread = new Set(result.findings.filter((f) => /^layout\/(?:main-status|broken-link|access-refused|page-unreachable)$/.test(f.id))
     .flatMap((f) => f.routes ?? []).map((url) => pagePath(url, origins)));
   const screens = result.screens ?? ['desktop', 'mobile'];
   const read = (page: string) => scannedNow.has(page) && !unread.has(page);
   const missing = baseline.pages.filter((p) => !read(p)).length;
   const added = [...scannedNow].filter((p) => !scannedBefore.has(p)).length;
   const everyPageAgain = !missing;
+  const startRead = !unread.has(pagePath(result.pages[0] ?? result.targetUrl, origins));
   const rechecked = (e: BaselineEntry) => (!e.check || !result.checksRun || result.checksRun.includes(e.check))
     // Which page made the call is not kept, so only reading every earlier page again can show it has gone.
     && (e.page === SITE ? !fromPageCalls(e.rule) || everyPageAgain : read(e.page))
+    && !(e.page === SITE && (missingHeader(e.rule) || e.rule === 'headers/cookie-flags') && !startRead)
     && !(baseline.signedIn && !result.signedIn)
     && !(e.rule.startsWith('layout/') && baseline.screens.some((s) => !screens.includes(s as 'desktop' | 'mobile')));
 

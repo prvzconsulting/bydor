@@ -104,6 +104,8 @@ function pageHeaders(ctx: Parameters<Check>[0], isHttps: boolean): { findings: F
   const findings: Finding[] = [];
   let ok: string[] | undefined;
   for (const visit of [entry, ...others]) {
+    // An error page, a host's waiting page or another site is not the site's page: its headers say nothing about it.
+    if (visit.mainStatus >= 400 || !isSameOrigin(visit.url, ctx.origin)) continue;
     const judged = judge(visit.mainHeaders, isHttps);
     ok = ok ? ok.filter((name) => judged.ok.includes(name)) : judged.ok;
     for (const finding of judged.missing) {
@@ -128,7 +130,7 @@ export const checkHeaders: Check = async (ctx) => {
   const ok: string[] = pages.ok;
 
   // Cookies from the main document and any same-origin response we observed.
-  const cookies = [...desktop.mainSetCookies];
+  const cookies = isSameOrigin(desktop.url, ctx.origin) ? [...desktop.mainSetCookies] : [];
   for (const r of ctx.resources()) if (isSameOrigin(r.url, ctx.origin)) cookies.push(...r.setCookies);
   out.push(...cookieFindings(cookies, isHttps, url));
   if (cookies.length && !out.some((f) => f.id === 'headers/cookie-flags')) ok.push('Cookie flags');

@@ -18,7 +18,10 @@ import { checkCors } from '../../src/checks/cors';
 import { possibleSecrets, scanText } from '../../src/checks/secrets';
 import { compareVersions, detectLibraries, embeddedData, isPlatformScript, personalData, sourceMapReference, vulnerabilitiesFor } from '../../src/checks/exposure';
 import { chromium } from 'playwright';
-import { runScan as runScanApi, scanFailureReport } from '../../src/api';
+import { buildReport, runScan as runScanApi, scanFailureReport } from '../../src/api';
+import { compareWithBaseline, sealEarlier, toBaseline } from '../../src/baseline';
+import { applyConfig } from '../../src/config';
+import { mergeFindings } from '../../src/merge';
 import { hasSpecificGuidance } from '../../src/guidance';
 import { startNetworkGuard, type GuardOptions } from '../../src/utils/network-guard';
 import { checkDomSecurity } from '../../src/checks/dom-security';
@@ -33,7 +36,7 @@ import { generateHtmlReport } from '../../src/html-reporter';
 import { renderMarkdown, MARKER } from '../../src/reporter';
 import { buildJsonPayload, buildSlackPayload, buildTeamsPayload } from '../../src/webhook-reporter';
 import { refreshedSessionSecrets, runScan } from '../../src/scanner';
-import type { ScanResult } from '../../src/types';
+import type { Finding, ScanResult } from '../../src/types';
 import { fakeContext, html, request } from '../../test/helpers';
 import { session, twoUsersServer } from '../../test-fixture/two-users';
 import { badSite, cleanSite, CONSOLE_SECRET, FAKE_EMAIL, PLANTED, SECRET_TAILS } from './fixtures/core';
@@ -563,6 +566,105 @@ const scenarios: Scenario[] = [
         const bad = await runCli([...args(covered.origin), '--fail-on', 'critical']);
         r.check('a damaged baseline is refused and every finding counts', bad.code === 1 && /was not used/.test(bad.stderr), `exit ${bad.code}: ${bad.stderr.slice(-300)}`, ['feature:baseline']);
       } finally { await covered.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+    },
+  },
+  {
+    name: 'every-page',
+    describe: 'headers on inner pages, web components, our own RecordReplay request, HIPAA caching by page type, ignore patterns and the allowed start page',
+    async run(r) {
+      const good = { 'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' };
+      const page = (body: string, headers: Record<string, string> = good): Handler => (_q, res) => html(res, `<!doctype html><html lang="en"><head><title>x</title><link rel="icon" href="data:,"></head><body>${body}</body></html>`, headers);
+      const links = (...to: string[]) => to.map((h) => `<a href="${h}">${h}</a> `).join('');
+      const card = `<x-card></x-card><script>customElements.define('x-card', class extends HTMLElement { connectedCallback() {
+        this.attachShadow({ mode: 'open' }).innerHTML = '<a href="/inside">inside</a> <a href="/logout">out</a> <img src="/nope.png" alt="plan" width="40" height="40">'; } });</script>`;
+      const bare = { 'x-content-type-options': 'nosniff' };
+      const site = { '/': page(`${links('/a', '/legacy')}${card}`), '/a': page('a', bare), '/legacy': page('l', bare), '/inside': page('inside') };
+      const paths = (f?: Finding) => (f?.routes ?? []).map((u) => new URL(u).pathname).sort();
+      const found = (await scanRoutes(site, '/', { maxPages: 10 })).result;
+      r.equal('a header missing on inner pages is reported with them', paths(r.has(found, 'headers/csp-missing', 'warning')), ['/a', '/legacy']);
+      r.check('a link inside a web component is followed', found.pages.some((p) => p.endsWith('/inside')), found.pages.join(' '));
+      r.check('a sign-out link inside one is not', !found.pages.some((p) => p.includes('logout')), found.pages.join(' '));
+      r.match('a broken image inside one is reported', found.findings.filter((f) => f.id.startsWith('layout/broken-images')).map((f) => f.detail).join(), /nope\.png/);
+      const ignored = (await scanRoutes(site, '/', { maxPages: 10, config: { ignoreRules: [], ignorePatterns: ['/legacy'] } })).result;
+      r.equal('ignoring one page keeps the same problem on the others', paths(r.has(ignored, 'headers/csp-missing', 'warning')), ['/a']);
+
+      const waking = (await scanRoutes({ '/': (_q, res) => html(res, '<!doctype html><title>wait</title>', {}, 502) }, '/')).result;
+      r.has(waking, 'layout/main-status', 'critical');
+      r.lacks(waking, 'headers/csp-missing', 'on a server error page');
+
+      const list: Finding = { id: 'api/cache-or-nosniff', category: 'api', severity: 'warning', title: 't', remediation: 'r', detail: 'd', routes: ['https://x.invalid/a', 'https://x.invalid/b'] };
+      const kept = (pattern: string) => applyConfig([list], { ignoreRules: [], ignorePatterns: [pattern] }).kept.length;
+      r.equal('a pattern naming part of a list keeps it; all of it hides it', [kept('/b'), kept('x\\.invalid')], [1, 0]);
+
+      const ui5 = page(`<script>window.sap = { ui: { version: '1.120.0', getCore: function () { return { getUIDirty: function () { return false; } }; } } };
+        window.sap.ui.require = function (a) { if (typeof a === 'string') return undefined; console.error('failed to load JavaScript resource: sap/ui/test/RecordReplay.js'); };
+        console.error('our own checkout failed');</script>`);
+      const fiori = (await scanRoutes({ '/': ui5 }, '/', { framework: 'fiori' })).result;
+      const errors = fiori.findings.filter((f) => f.id.startsWith('layout/console-errors')).map((f) => f.detail).join();
+      r.match('the site\'s own error is reported', errors, /our own checkout failed/);
+      r.excludes('the error from our RecordReplay request is not', errors, 'RecordReplay');
+
+      const S = 'https://care.invalid';
+      const got = (p: string, salesforce = false) => ({ ...fakeContext(`${S}${p}`, { resources: [{ url: `${S}${p}`, method: 'GET', status: 200, resourceType: 'document', contentType: 'text/html', headers: {}, setCookies: [], requestHeaders: {}, viewport: 'desktop', body: '' }], ...(salesforce ? { salesforce: { detected: true } as never } : {}) }), compliance: { auto: false, modules: ['hipaa' as const] } });
+      const cache = async (p: string, salesforce = false) => (await checkHipaaHygiene(got(p, salesforce))).filter((f) => f.id === 'hipaa/cacheable-portal-page');
+      const [patient] = await cache('/patient/home');
+      const [open] = await cache('/blog');
+      r.equal('a patient page is a warning, any other is information', [patient.severity, open.severity], ['warning', 'info']);
+      r.equal('a signed-out Salesforce page is checked', (await cache('/s/', true)).length, 1);
+      const result = (findings: Finding[]) => ({ targetUrl: `${S}/blog`, pages: [`${S}/blog`], findings, durationMs: 1, ignoredCount: 0 });
+      const old = toBaseline(result([{ ...open, severity: 'warning', was: undefined, routes: [`${S}/blog`], detail: `No \`Cache-Control: no-store\` on: ${S}/blog.` }]));
+      const now = sealEarlier({ ...open, severity: 'warning', detail: 'worded differently', routes: [`${S}/blog`] }, `${S}/blog`);
+      r.equal('an earlier wording still matches its baseline', compareWithBaseline(result(mergeFindings([now], 1)), old).findings[0].baseline, 'known');
+      r.check('the earlier wording is not in the report', !JSON.stringify(buildReport(result([now]))).includes('"was"'), 'was');
+      const ok: Finding = { id: 'hipaa/ok', category: 'hipaa', severity: 'pass', title: 'ok', detail: 'ok', remediation: '-' };
+      r.equal('no passed line beside a listed page', mergeFindings([ok, open], 2).map((f) => f.id), ['hipaa/cacheable-portal-page']);
+
+      const other = await serveRoutes({ '/': page('other') });
+      const moved = await serveRoutes({ '/': (_q, res) => { res.writeHead(302, { location: `${other.origin}/` }); res.end(); } });
+      try {
+        const run = (entryOrigins: string[]) => runScanApi({ targetUrl: `${moved.origin}/`, framework: 'web', entryOrigins, fast: true }).then(() => 'scanned', (e: Error) => e.message);
+        r.match('a start page that moves to a site not allowed stops the scan', await run([moved.origin]), /redirected to .* which is not approved/);
+        r.equal('an allowed one is scanned', await run([moved.origin, other.origin]), 'scanned');
+      } finally { await moved.close(); await other.close(); }
+    },
+  },
+  {
+    name: 'bad-answers',
+    describe: 'errors, rate limits, refusals, another site and a lost sign-in are reported; nothing unseen is judged or passed',
+    async run(r) {
+      const doc = (body: string) => `<!doctype html><html lang="en"><head><title>x</title><link rel="icon" href="data:,"></head><body><main><h1>x</h1>${body}</main></body></html>`;
+      const at = (status: number, body = 'x'): Handler => (_q, res) => html(res, doc(body), {}, status);
+      const links = '<a href="/a">a</a> <a href="/b">b</a>';
+      const run = async (routes: Record<string, Handler>, extra: object = {}) => (await scanRoutes(routes, '/', { maxPages: 5, ...extra })).result;
+      const judged = (res: ScanResult) => res.findings.filter((f) => f.severity !== 'pass' && /^(?:headers\/.*-(?:missing|weak)|a11y\/|gdpr\/|payment\/)/.test(f.id)).map((f) => f.id);
+      const passed = (res: ScanResult) => res.findings.filter((f) => f.severity === 'pass').map((f) => f.id);
+
+      for (const status of [403, 429, 503]) {
+        const res = await run({ '/': at(status, links) });
+        r.has(res, 'layout/main-status', 'critical');
+        r.equal(`HTTP ${status} on the start page: nothing judged, nothing passed`, [judged(res), passed(res)], [[], []]);
+        r.equal(`HTTP ${status} on the start page: its links are not followed`, res.pages.length, 1);
+      }
+
+      const limited = await run({ '/': at(200, links), '/a': at(429), '/b': at(429) });
+      r.has(limited, 'layout/page-unreachable', 'warning');
+      r.lacks(limited, 'layout/broken-link', 'for a rate limit');
+
+      const other = await serveRoutes({ '/': at(200) });
+      try {
+        const away = await run({ '/': (_q, res) => { res.writeHead(302, { location: `${other.origin}/` }); res.end(); } });
+        r.has(away, 'layout/page-unreachable', 'warning');
+        r.equal('another site: nothing judged, nothing passed', [judged(away), passed(away)], [[], []]);
+      } finally { await other.close(); }
+
+      const state = path.join(tempDir('bad-answers'), 'state.json');
+      fs.writeFileSync(state, JSON.stringify({ cookies: [{ name: 'sid', value: 'abcdefgh12345678', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: true, secure: false, sameSite: 'Lax' }], origins: [] }));
+      const out = await run({ '/': at(200, links), '/a': (_q, res) => { res.writeHead(302, { location: '/login' }); res.end(); }, '/login': at(200, '<input type="password" aria-label="p">'), '/b': at(401) }, { auth: { storageStatePath: state } });
+      r.match('a lost sign-in is said', out.findings.map((f) => f.title).join(), /showed a sign-in form/);
+      r.lacks(out, 'layout/broken-link', 'for a refused session');
+
+      const data = await run({ '/': (_q, res) => json(res, { ok: true }) });
+      r.equal('data is not judged as a web page', data.findings.filter((f) => /^(?:a11y|layout)\//.test(f.id)).map((f) => f.id), []);
     },
   },
   {

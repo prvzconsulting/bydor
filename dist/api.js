@@ -83,6 +83,7 @@ async function runScan(config) {
         frameworks: (0, options_1.parseFramework)(config.framework),
         disabledChecks: (0, options_1.parseDisabledChecks)(config.disableChecks),
         blockPrivateNetworks: config.blockPrivateNetworks,
+        entryOrigins: config.entryOrigins,
         fast: config.fast,
         deadlineMs: config.deadlineMs,
         log: config.log,

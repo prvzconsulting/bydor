@@ -40,6 +40,8 @@ export interface ScanConfig {
   ignorePatterns?: string[];
   /** Refuse private, loopback and link-local targets and block the browser from reaching them. Turn on for any scan a stranger can start. */
   blockPrivateNetworks?: boolean;
+  /** If set, the scan stops when the start page ends up on an origin that is not in this list. */
+  entryOrigins?: string[];
   /** Desktop only, with a 5 second ceiling on stalled waits. For quick checks. */
   fast?: boolean;
   deadlineMs?: number;
@@ -150,6 +152,7 @@ export async function runScan(config: ScanConfig): Promise<ScanReport> {
     frameworks: parseFramework(config.framework),
     disabledChecks: parseDisabledChecks(config.disableChecks),
     blockPrivateNetworks: config.blockPrivateNetworks,
+    entryOrigins: config.entryOrigins,
     fast: config.fast,
     deadlineMs: config.deadlineMs,
     log: config.log,

@@ -145,6 +145,17 @@ const checkLayout = async (ctx) => {
             location: ctx.targetUrl,
         });
     }
+    else if (!main.isEntry && (main.mainStatus === 429 || (ctx.authenticated && main.mainStatus === 401))) {
+        // Neither says anything is wrong with the link: the page was not seen.
+        const limited = main.mainStatus === 429;
+        out.push({
+            id: 'layout/page-unreachable', category: 'layout', severity: 'warning',
+            title: limited ? 'A page was not checked: the site limited the scan (HTTP 429)' : 'The signed-in session was not accepted (HTTP 401)',
+            detail: `${ctx.targetUrl} was not checked.`,
+            remediation: limited ? 'Scan fewer pages at once, or allow the scanner through the rate limit.' : 'Sign in again and save the session, then scan.',
+            location: ctx.targetUrl,
+        });
+    }
     else if (main.mainStatus >= 400) {
         // 401 while signed in means the session did not count, so it stays a failure: the scan did not see what it was meant to.
         const rejected = ctx.authenticated && main.mainStatus === 401;

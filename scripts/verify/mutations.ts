@@ -37,6 +37,20 @@ const M = (module: Module, id: string, file: string, find: string, replace: stri
   ({ id: `${module}.${id}`, module, file, find, replace, scenarios, why });
 
 export const MUTANTS: Mutant[] = [
+  M('core', "inner-headers-skipped", 'src/checks/headers.ts', "for (const visit of [entry, ...others]) {", "for (const visit of [entry]) {", ['every-page'], "inner pages are not checked for headers"),
+  M('core', 'shadow-links-missed', 'src/crawler.ts', 'if (el.shadowRoot) roots.push(el.shadowRoot);', '', ['every-page'], 'links inside web components are not followed'),
+  M('core', 'error-page-judged', 'src/checks/headers.ts', 'if (visit.mainStatus >= 400 || !isSameOrigin(visit.url, ctx.origin)) continue;', '', ['bad-answers'], 'an error page is judged for headers'),
+  M('core', "bad-answer-checked", 'src/scanner.ts', "if (answer === 'status') return checks.filter((c) => ERROR_PAGE_CHECKS.has(c.name));", "", ['bad-answers'], "an error page is judged like the site"),
+  M('core', "bad-answer-passed", 'src/scanner.ts', "if (!seen) found.splice(0, found.length, ...found.filter((f) => f.severity !== 'pass'));", "", ['bad-answers'], "checks are passed though no page was seen"),
+  M('core', "other-site-checked", 'src/scanner.ts', "new URL(final).origin !== crawlOrigin ? 'offsite'", "new URL(final).origin === 'never' ? 'offsite'", ['bad-answers'], "another site is judged"),
+  M('core', "rate-limit-broken-link", 'src/checks/layout.ts', "main.mainStatus === 429 || (", "main.mainStatus === 0 || (", ['bad-answers'], "a rate limit is called a broken link"),
+  M('core', "sign-in-unnoticed", 'src/scanner.ts', "(await hasVisiblePasswordField(main.page)) ? 'sign-in'", "false ? 'sign-in'", ['bad-answers'], "a lost sign-in is not noticed"),
+  M('core', "record-replay-reported", 'src/checks/layout.ts', "const own = (e: string) => !!v.ui5?.askedRecordReplay &&", "const own = (e: string) => false &&", ['every-page'], "our own request is reported as the site’s error"),
+  M('core', "hipaa-all-warning", 'src/checks/hipaa-hygiene.ts', "if (ctx.authenticated || isPortalRoute(visit.url) || isPortalRoute(r.url)) patient.add(url);", "patient.add(url);", ['every-page'], "public pages are warnings"),
+  M('core', "ignore-part-hides-all", 'src/config.ts', "return !some && patternMatches", "return patternMatches", ['every-page'], "ignoring one address hides the others"),
+  M('core', "hipaa-ok-beside-listed", 'src/merge.ts', "const shown = hipaaListed ? findings.filter((f) => f.id !== 'hipaa/ok') : findings;", "const shown = findings;", ['every-page'], "passed is said beside a listed page"),
+  M('core', "entry-origin-ignored", 'src/scanner.ts', "if (isEntry && opts.entryOrigins && !", "if (false && opts.entryOrigins && !", ['every-page'], "a redirected start page is scanned anyway"),
+  M('core', "earlier-wording-new", 'src/baseline.ts', "&& !knownAsBefore(f, rule, u.page);", ";", ['every-page'], "an unchanged page reads as new"),
   // ── Core ────────────────────────────────────────────────────────────────────────────────────────
   M('core', 'access-own-records', 'src/checks/access.ts', 'records.filter((r) => !ownUrls.has', 'records.filter((r) => !new Set<string>().has', ['two-accounts'], 'records both users see must not be reported'),
   M('core', 'access-public', 'src/checks/access.ts', 'if (!anonymous || same(anonymous, r.body!)) continue; // public', 'if (!anonymous) continue; // public', ['two-accounts'], 'public records must not be reported'),

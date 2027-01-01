@@ -66,6 +66,8 @@ export interface ScanOptions {
   deadlineMs?: number;
   /** Refuse targets, and every connection, that resolve to private, loopback or link-local addresses (SSRF guard for web UIs). */
   blockPrivateNetworks?: boolean;
+  /** If set, the scan stops when the start page ends up on an origin that is not in this list. */
+  entryOrigins?: string[];
   /** Tests only: how the guard resolves and reaches names. */
   networkGuard?: GuardOptions;
   /** Quick mode for development: desktop viewport only, and a 5s ceiling on every wait for a stalled request or spinner. */
@@ -126,6 +128,28 @@ const SITE_CHECKS: NamedCheck[] = [
   { name: 'cors', category: 'cors', run: checkCors },
   { name: 'api-qa', category: 'api', run: checkApiQa },
 ];
+
+/**
+ * What came back instead of the site's page, if anything. Checks that judge a page must not judge such an answer, and
+ * must not say it passed.
+ *  - 'status': the server answered with an error, a rate limit or a refusal.
+ *  - 'offsite': the start page ended up on another site.
+ *  - 'sign-in': a signed-in scan was shown a sign-in form in place of a page.
+ *  - 'not-html': the start address answers with something other than a web page, such as an API.
+ */
+type Answer = 'page' | 'status' | 'offsite' | 'sign-in' | 'not-html';
+
+/** Only problems that are true of any answer the site sends: exposed data and unsafe code. */
+const ERROR_PAGE_CHECKS = new Set(['secrets', 'dom-security', 'source-maps', 'libraries', 'page-data', 'layout']);
+const NOT_FOR_DATA = new Set(['wcag', 'privacy-a11y']);
+/** Of the layout check, only what says how the server answered. */
+const ANSWER_FINDING = /^layout\/(?:main-status|broken-link|access-refused|page-unreachable|http-5xx)/;
+
+function checksFor(answer: Answer, checks: NamedCheck[]): NamedCheck[] {
+  if (answer === 'status') return checks.filter((c) => ERROR_PAGE_CHECKS.has(c.name));
+  if (answer === 'not-html') return checks.filter((c) => !NOT_FOR_DATA.has(c.name));
+  return answer === 'page' ? checks : [];
+}
 
 function headerMap(arr: { name: string; value: string }[]): { map: Record<string, string>; cookies: string[] } {
   const map: Record<string, string> = {};
@@ -462,6 +486,7 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     let crawlOrigin = origin;
     // Pages scanned, plus loads wasted on redirects to an already scanned route.
     let used = 0;
+    let seen = 0; // pages that were really the site's
 
     for (let url: string | undefined; used < maxPages && (url = frontier.next()); ) {
       const isEntry = pages.length === 0;
@@ -484,9 +509,12 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
         if (isEntry && opts.auth && new URL(final).pathname !== new URL(url).pathname && (await hasVisiblePasswordField(desktop.page))) {
           throw new Error('Authentication was not accepted: the target redirected to a login form (expired auth state?).');
         }
+        if (isEntry && opts.entryOrigins && !opts.entryOrigins.includes(new URL(final).origin)) {
+          throw new Error(`it redirected to ${new URL(final).origin}, which is not approved.`);
+        }
         if (isEntry) {
           // Follow http->https or www redirects, but never wander off to another site (e.g. SSO).
-          if (sameSite(final, opts.targetUrl)) crawlOrigin = new URL(final).origin;
+          if (sameSite(final, opts.targetUrl) || opts.entryOrigins?.includes(new URL(final).origin)) crawlOrigin = new URL(final).origin;
           if (crawlOrigin !== origin && (opts.basicAuth || Object.keys(sameOriginHeaders).length)) {
             log(`Warning: the target redirected to ${crawlOrigin}. Extra headers and Basic auth are only sent to ${origin}; use the final URL as the target to send them there.`);
           }
@@ -546,15 +574,36 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
       used++;
       pages.push(route);
       log(`Checking ${route}`);
-      // Before the checks, which scroll the page.
-      controls.push({ page: route, screens: await Promise.all(visits.map((v) => collectControls(v.page).catch(() => ({ buttons: [], forms: [] })))) });
-      const pageFindings = await runChecks(pageChecks, makeContext(crawlOrigin, visits, isEntry ? url : route), failedChecks);
-      found.push(...pageFindings.map((f) => ({ ...f, routes: [route] })));
-      if (maxPages > 1) {
+      const [main] = visits;
+      const final = main.page.url();
+      const answer: Answer = isEntry && !sameSite(final, opts.targetUrl) && new URL(final).origin !== crawlOrigin ? 'offsite'
+        : !isEntry && opts.auth && new URL(final).pathname !== new URL(url).pathname && (await hasVisiblePasswordField(main.page)) ? 'sign-in'
+          : main.mainStatus >= 400 ? 'status'
+            : isEntry && !/html/i.test(main.mainHeaders['content-type'] ?? '') ? 'not-html' : 'page';
+      if (answer === 'offsite' || answer === 'sign-in') {
+        const title = answer === 'offsite' ? 'The start page redirected to another site, so it was not checked' : 'A page showed a sign-in form, so it was not checked';
+        found.push({
+          id: 'layout/page-unreachable', category: 'layout', severity: 'warning', title,
+          detail: answer === 'offsite' ? `${route} ended on ${new URL(final).origin}. Scan that address if it is yours.`
+            : `${route} showed a sign-in form during a signed-in scan. The session may have ended; save it again.`,
+          remediation: answer === 'offsite' ? 'Use the address the site really runs on.' : 'Sign in again and save the session, then scan.',
+          location: route, routes: [route],
+        });
+      } else {
+        // Before the checks, which scroll the page.
+        controls.push({ page: route, screens: await Promise.all(visits.map((v) => collectControls(v.page).catch(() => ({ buttons: [], forms: [] })))) });
+        let pageFindings = await runChecks(checksFor(answer, pageChecks), makeContext(crawlOrigin, visits, isEntry ? url : route), failedChecks);
+        if (answer !== 'page') pageFindings = pageFindings.filter((f) => f.severity !== 'pass' && (f.category !== 'layout' || ANSWER_FINDING.test(f.id)));
+        found.push(...pageFindings.map((f) => ({ ...f, routes: [route] })));
+      }
+      if (answer === 'page' || answer === 'not-html') seen++;
+      // Links on an error page or on another site are not followed.
+      if (maxPages > 1 && (answer === 'page' || answer === 'not-html')) {
         for (const v of visits) frontier.add(await extractLinks(v.page).catch(() => []), crawlOrigin);
       }
       for (const v of visits) await closeVisit(v);
-      allVisits.push(...visits);
+      // The site-wide checks still need the start page's visit, whatever it got.
+      if (answer !== 'sign-in') allVisits.push(...visits);
       opts.onPage?.({ done: pages.length, max: maxPages, findings: mergeFindings(applyConfig(found, opts.config).kept.map((f) => scrubFinding(f, secrets, opts.targetUrl)), pages.length) });
     }
 
@@ -573,6 +622,9 @@ async function scan(opts: ScanOptions, secrets: string[], signal: AbortSignal): 
     log('Running origin-wide checks');
     const site = await runChecks(SITE_CHECKS.filter(wanted), makeContext(crawlOrigin, allVisits, opts.targetUrl), failedChecks);
     found.push(...site.map((f) => ({ ...f, routes: f.routes ?? routesFor(f, allVisits, pages[0]) })));
+
+    // Nothing of the site was seen: the findings say why, and no check may be shown as passed.
+    if (!seen) found.splice(0, found.length, ...found.filter((f) => f.severity !== 'pass'));
 
     for (const f of unnamed) {
       found.push({
