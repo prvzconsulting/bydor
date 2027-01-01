@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import * as fs from 'node:fs';
 import { exec } from 'node:child_process';
 import * as path from 'node:path';
+import * as readline from 'node:readline/promises';
 import { generateHtmlReport } from './html-reporter';
 import { compareWithBaseline, DEFAULT_BASELINE, loadBaseline, writeBaseline } from './baseline';
 import { baselineLines } from './baseline-text';
@@ -12,7 +13,7 @@ import { ensureBrowser } from './browser';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
 import { writePdfCertificate } from './pdf-reporter';
 import { PERF_CHECKS } from './types';
-import { parseBasicAuth, parseDisabledChecks, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parseTargetUrl } from './options';
+import { parseBasicAuth, parseDisabledChecks, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parsePageWait, parseTargetUrl } from './options';
 import { evaluate, renderMarkdown } from './reporter';
 import { runScan } from './scanner';
 import { buildReport } from './api';
@@ -27,6 +28,7 @@ const USAGE = `Usage: bydor <url> --framework web [options]
   --auth user:pass       HTTP Basic Auth
   --fail-on <level>      critical (default) | warning | none
   --max-pages <n>        Pages to scan by following same-origin links (default 1)
+  --page-wait <minutes>  How long one page may take before it is skipped (default 2). In a terminal you are asked
   --page <address>       Also scan this address of the site (repeat for more). All listed ones are scanned
   --pages-file <file>    Addresses to scan, one per line
   --auth-state <path>    Playwright storageState JSON to scan behind a login
@@ -97,6 +99,19 @@ function openInBrowser(file: string): void {
   exec(cmd, (err) => { if (err) console.error(`[bydor] could not open browser: ${err.message}`); });
 }
 
+/** No answer within a minute skips the page, so a scan left alone still ends. */
+async function askToWait(page: string): Promise<number> {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    const answer = await rl.question(`[bydor] Wait how many more minutes for ${page}? Press Enter to skip it: `, { signal: AbortSignal.timeout(60_000) });
+    const minutes = Number(answer.trim());
+    return Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : 0;
+  } catch {
+    process.stderr.write('\n');
+    return 0;
+  } finally { rl.close(); }
+}
+
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     args: normalizeArgv(perfCommand(process.argv.slice(2))),
@@ -110,6 +125,7 @@ async function main(): Promise<number> {
       html: { type: 'string' },
       pdf: { type: 'string' },
       'max-pages': { type: 'string' },
+      'page-wait': { type: 'string' },
       page: { type: 'string', multiple: true },
       'pages-file': { type: 'string' },
       openapi: { type: 'string' },
@@ -161,6 +177,9 @@ async function main(): Promise<number> {
     extraHeaders: parseHeaders(values.headers),
     basicAuth: parseBasicAuth(values.auth),
     maxPages: parseMaxPages(values['max-pages']),
+    pageWait: parsePageWait(values['page-wait']),
+    // Only someone at a terminal can answer; a build machine skips the page.
+    askToWait: process.stdin.isTTY && process.stderr.isTTY && !process.env.CI ? askToWait : undefined,
     frameworks: parseFramework(values.framework),
     disabledChecks: parseDisabledChecks(values['disable-checks']),
     fast: values.fast,

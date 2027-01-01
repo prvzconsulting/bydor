@@ -9,7 +9,7 @@ import { loadConfig } from './config';
 import { resolveAuth } from './auth';
 import { parseNotifyOn, resolveWebhooks, scanFailureResult, sendNotifications } from './webhook-reporter';
 import { writePdfCertificate } from './pdf-reporter';
-import { parseBasicAuth, parseDisabledChecks, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parseTargetUrl } from './options';
+import { parseBasicAuth, parseDisabledChecks, parseFailOn, parseFramework, parseHeaders, parseMaxPages, parsePageWait, parseTargetUrl } from './options';
 import { publishToGitHub } from './reporter';
 import { runScan } from './scanner';
 
@@ -19,6 +19,7 @@ async function main(): Promise<void> {
   const extraHeaders = parseHeaders(core.getInput('extra-headers'));
   const basicAuth = parseBasicAuth(core.getInput('basic-auth'));
   const maxPages = parseMaxPages(core.getInput('max-pages'));
+  const pageWait = parsePageWait(core.getInput('page-wait'));
   // Keep credentials out of the logs.
   Object.values(extraHeaders).forEach((v) => core.setSecret(v));
   if (basicAuth) core.setSecret(basicAuth.password);
@@ -47,7 +48,7 @@ async function main(): Promise<void> {
       password: core.getInput('login-password'),
     });
     return runScan({
-      openapi: core.getInput('openapi') || undefined, targetUrl, extraHeaders, basicAuth, config, maxPages, auth,
+      openapi: core.getInput('openapi') || undefined, targetUrl, extraHeaders, basicAuth, config, maxPages, pageWait, auth,
       pages: core.getMultilineInput('pages'),
       secondAuth: core.getInput('second-auth-state') ? { storageStatePath: core.getInput('second-auth-state') } : undefined,
       frameworks: parseFramework(core.getInput('framework')),

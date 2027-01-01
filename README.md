@@ -73,6 +73,8 @@ Bydor judges only what it received as your page. When it receives something else
 
 A bot-check or waiting page that answers HTTP 200 cannot be told apart from a real page.
 
+**A page that takes too long.** Each page gets 2 minutes to be checked. Set another time with `--page-wait <minutes>`, the `page-wait` input of the GitHub Action or `pageWait` in `runScan` (0.1 to 60). In a terminal, Bydor asks how much longer to wait; Enter, or no answer for a minute, skips the page. Anywhere else the page is skipped. A skipped page is reported, what was found on it before then is kept, nothing on it is shown as passed, and the scan carries on. A longer wait makes the job run longer when pages are slow.
+
 ## Choose what to check: `framework`
 
 Every scan names what the site is. Nothing is chosen by detection. The basic checks (secrets, headers, CORS, DOM, API QA, layout and exposure) always run, unless you name only performance; each name adds its own checks.

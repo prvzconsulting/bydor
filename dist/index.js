@@ -53,6 +53,7 @@ async function main() {
     const extraHeaders = (0, options_1.parseHeaders)(core.getInput('extra-headers'));
     const basicAuth = (0, options_1.parseBasicAuth)(core.getInput('basic-auth'));
     const maxPages = (0, options_1.parseMaxPages)(core.getInput('max-pages'));
+    const pageWait = (0, options_1.parsePageWait)(core.getInput('page-wait'));
     // Keep credentials out of the logs.
     Object.values(extraHeaders).forEach((v) => core.setSecret(v));
     if (basicAuth)
@@ -82,7 +83,7 @@ async function main() {
             password: core.getInput('login-password'),
         });
         return (0, scanner_1.runScan)({
-            openapi: core.getInput('openapi') || undefined, targetUrl, extraHeaders, basicAuth, config, maxPages, auth,
+            openapi: core.getInput('openapi') || undefined, targetUrl, extraHeaders, basicAuth, config, maxPages, pageWait, auth,
             pages: core.getMultilineInput('pages'),
             secondAuth: core.getInput('second-auth-state') ? { storageStatePath: core.getInput('second-auth-state') } : undefined,
             frameworks: (0, options_1.parseFramework)(core.getInput('framework')),

@@ -86,6 +86,7 @@ async function runScan(config) {
         entryOrigins: config.entryOrigins,
         fast: config.fast,
         deadlineMs: config.deadlineMs,
+        pageWait: (0, options_1.parsePageWait)(config.pageWait),
         log: config.log,
         onPage: config.onPage,
     });

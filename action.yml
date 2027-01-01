@@ -44,6 +44,10 @@ inputs:
     description: 'Pages to scan by following same-origin links from target-url (1-200).'
     required: false
     default: '1'
+  page-wait:
+    description: 'Minutes to wait for one page to be checked before it is skipped and reported (0.1-60).'
+    required: false
+    default: '2'
   pages:
     description: 'Addresses of the same site to scan as well, one per line. All of them are scanned.'
     required: false
@@ -165,6 +169,7 @@ runs:
         INPUT_HTML-REPORT-PATH: ${{ inputs.html-report-path }}
         INPUT_MAX-PAGES: ${{ inputs.max-pages }}
         INPUT_PAGES: ${{ inputs.pages }}
+        INPUT_PAGE-WAIT: ${{ inputs.page-wait }}
         INPUT_BASELINE: ${{ inputs.baseline }}
         INPUT_SAVE-BASELINE: ${{ inputs.save-baseline }}
         INPUT_CONFIRM-FIXED: ${{ inputs.confirm-fixed }}

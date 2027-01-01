@@ -663,6 +663,10 @@ const scenarios: Scenario[] = [
       r.match('a lost sign-in is said', out.findings.map((f) => f.title).join(), /showed a sign-in form/);
       r.lacks(out, 'layout/broken-link', 'for a refused session');
 
+      const frozen = await run({ '/': at(200, links), '/a': at(200, '<script>setTimeout(() => { for (;;); }, 300)</script>'), '/b': at(200) }, { pageWait: 0.1, fast: true });
+      r.match('a page that never finishes is skipped and said', frozen.findings.map((f) => f.title).join(), /did not finish in time/);
+      r.equal('the pages after it are still scanned', frozen.pages.length, 3);
+
       const data = await run({ '/': (_q, res) => json(res, { ok: true }) });
       r.equal('data is not judged as a web page', data.findings.filter((f) => /^(?:a11y|layout)\//.test(f.id)).map((f) => f.id), []);
     },

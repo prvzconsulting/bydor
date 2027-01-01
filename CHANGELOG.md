@@ -4,6 +4,7 @@
 - Security headers are checked on every page loaded. A multi-page scan can report missing headers on inner pages.
 - An error, rate limit, refusal, redirect to another site or lost sign-in is reported as such. Those pages are not judged, and nothing is shown as passed when no page was received. A site that redirects to a different host name should be scanned at that address.
 - A rate limit on a linked page is reported as not checked, not as a broken link.
+- Each page gets 2 minutes to be checked (`--page-wait`, the `page-wait` Action input, `pageWait`). In a terminal Bydor asks whether to wait longer; a page given up on is reported and the scan carries on.
 - Links and images inside web components (open shadow roots) are followed and checked, so a crawl may reach more pages.
 - Fiori: errors from the `RecordReplay` request Bydor makes are left out.
 - HIPAA caching: a warning for patient pages (by address) and signed-in scans; other pages are listed for information. Salesforce sites are checked on signed-out scans too.

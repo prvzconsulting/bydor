@@ -138,9 +138,11 @@ async function prepareVisit(visit, named, off, stallMs, log) {
         await prepare(visit, true, stallMs).catch(() => log(`The ${FRAMEWORK_LABEL[framework]} wait could not complete`));
     }
 }
-async function runChecks(checks, ctx, failed) {
-    const all = [];
+/** `all` fills as the checks finish, so what was found before a page is given up is kept. */
+async function runChecks(checks, ctx, failed, all = [], stop = { now: false }) {
     for (const c of checks) {
+        if (stop.now)
+            break;
         try {
             all.push(...(await c.run(ctx)).map((f) => ({ ...f, check: c.name })));
         }
@@ -270,17 +272,32 @@ async function runScan(input) {
     secrets.push(...Object.values(opts.extraHeaders).filter((v) => v.length >= 8));
     const deadline = opts.deadlineMs ?? (5 + (opts.maxPages ?? 1)) * 60_000;
     const abort = new AbortController();
+    // A deadline the caller did not set also makes room for slow pages.
+    let limit = deadline, timer;
+    const began = Date.now();
+    const overdue = new Promise((_, reject) => {
+        const tick = () => {
+            const left = began + limit - Date.now();
+            if (left <= 0)
+                reject(new Error(`Scan exceeded its ${Math.round(limit / 1000)}s deadline; the target may be hanging.`));
+            else
+                timer = setTimeout(tick, left);
+        };
+        tick();
+    });
     try {
-        return await (0, async_1.withTimeout)(scan(opts, secrets, abort.signal), deadline, `Scan exceeded its ${Math.round(deadline / 1000)}s deadline; the target may be hanging.`);
+        return await Promise.race([scan(opts, secrets, abort.signal, (ms) => { if (!opts.deadlineMs)
+                limit += ms; }), overdue]);
     }
     catch (e) {
         throw new Error((0, auth_1.scrub)(e.message, secrets));
     }
     finally {
+        clearTimeout(timer);
         abort.abort(); // closes the browser and cancels probes if the scan is still running
     }
 }
-async function scan(opts, secrets, signal) {
+async function scan(opts, secrets, signal, extend) {
     const started = Date.now();
     const log = (msg) => opts.log?.((0, phi_mask_1.maskSensitive)((0, auth_1.scrub)(msg, secrets)));
     const frameworks = opts.frameworks ?? ['web'];
@@ -550,31 +567,69 @@ async function scan(opts, secrets, signal) {
                 : !isEntry && opts.auth && new URL(final).pathname !== new URL(url).pathname && (await (0, auth_1.hasVisiblePasswordField)(main.page)) ? 'sign-in'
                     : main.mainStatus >= 400 ? 'status'
                         : isEntry && !/html/i.test(main.mainHeaders['content-type'] ?? '') ? 'not-html' : 'page';
+            let skipped = false;
             if (answer === 'offsite' || answer === 'sign-in') {
                 const title = answer === 'offsite' ? 'The start page redirected to another site, so it was not checked' : 'A page showed a sign-in form, so it was not checked';
                 found.push({
                     id: 'layout/page-unreachable', category: 'layout', severity: 'warning', title,
                     detail: answer === 'offsite' ? `${route} ended on ${new URL(final).origin}. Scan that address if it is yours.`
-                        : `${route} showed a sign-in form during a signed-in scan. The session may have ended; save it again.`,
+                        : 'A sign-in form was shown during a signed-in scan. The session may have ended; save it again.',
                     remediation: answer === 'offsite' ? 'Use the address the site really runs on.' : 'Sign in again and save the session, then scan.',
                     location: route, routes: [route],
                 });
             }
             else {
-                // Before the checks, which scroll the page.
-                controls.push({ page: route, screens: await Promise.all(visits.map((v) => (0, untested_1.collectControls)(v.page).catch(() => ({ buttons: [], forms: [] })))) });
-                let pageFindings = await runChecks(checksFor(answer, pageChecks), makeContext(crawlOrigin, visits, isEntry ? url : route), failedChecks);
-                if (answer !== 'page')
-                    pageFindings = pageFindings.filter((f) => f.severity !== 'pass' && (f.category !== 'layout' || ANSWER_FINDING.test(f.id)));
+                const followed = maxPages > 1 && (answer === 'page' || answer === 'not-html');
+                const finished = [], failed = new Set(), stop = { now: false };
+                const check = async () => {
+                    // Before the checks, which scroll the page.
+                    const screens = await Promise.all(visits.map((v) => (0, untested_1.collectControls)(v.page).catch(() => ({ buttons: [], forms: [] }))));
+                    await runChecks(checksFor(answer, pageChecks), makeContext(crawlOrigin, visits, isEntry ? url : route), failed, finished, stop);
+                    const links = [];
+                    if (followed)
+                        for (const v of visits)
+                            links.push(await (0, crawler_1.extractLinks)(v.page).catch(() => []));
+                    return { screens, links };
+                };
+                const wait = (opts.pageWait ?? options_2.PAGE_WAIT_MINUTES) * 60_000;
+                const begun = Date.now();
+                let granted = wait;
+                extend(wait);
+                const outcome = await (0, async_1.waitOrSkip)(check(), wait, async (waitedMs) => {
+                    const waited = +(waitedMs / 60_000).toFixed(1);
+                    log(`${route} has not finished after ${waited} minute(s)`);
+                    const more = ((await opts.askToWait?.(route, waited)) ?? 0) * 60_000;
+                    granted += more;
+                    extend(more);
+                    return more;
+                });
+                // Only what a slow page really used, beyond its first minute, stays added.
+                extend(Math.max(0, Date.now() - begun - 60_000) - granted);
+                skipped = 'waitedMs' in outcome;
+                stop.now = true;
+                let pageFindings = finished;
+                if ('value' in outcome) {
+                    controls.push({ page: route, screens: outcome.value.screens });
+                    for (const links of outcome.value.links)
+                        frontier.add(links, crawlOrigin);
+                    for (const name of failed)
+                        failedChecks.add(name);
+                }
+                if (skipped || answer !== 'page')
+                    pageFindings = pageFindings.filter((f) => f.severity !== 'pass' && (answer === 'page' || f.category !== 'layout' || ANSWER_FINDING.test(f.id)));
                 found.push(...pageFindings.map((f) => ({ ...f, routes: [route] })));
+                if ('waitedMs' in outcome) {
+                    found.push({
+                        id: 'layout/page-unreachable', category: 'layout', severity: 'warning',
+                        title: 'A page was not fully checked: it did not finish in time',
+                        detail: `Not finished after ${+(outcome.waitedMs / 60_000).toFixed(1)} minute(s).`,
+                        remediation: 'Check the page for very long content or a script that never yields, or scan with a longer page-wait.',
+                        location: route, routes: [route],
+                    });
+                }
             }
-            if (answer === 'page' || answer === 'not-html')
+            if (!skipped && (answer === 'page' || answer === 'not-html'))
                 seen++;
-            // Links on an error page or on another site are not followed.
-            if (maxPages > 1 && (answer === 'page' || answer === 'not-html')) {
-                for (const v of visits)
-                    frontier.add(await (0, crawler_1.extractLinks)(v.page).catch(() => []), crawlOrigin);
-            }
             for (const v of visits)
                 await closeVisit(v);
             // The site-wide checks still need the start page's visit, whatever it got.

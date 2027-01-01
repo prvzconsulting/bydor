@@ -44,6 +44,17 @@ export function parseMaxPages(v: string | undefined): number {
   return n;
 }
 
+/** Minutes to wait for one page to be checked. */
+export const PAGE_WAIT_MINUTES = 2;
+
+export function parsePageWait(v: string | number | undefined): number {
+  const s = String(v ?? '').trim();
+  if (!s) return PAGE_WAIT_MINUTES;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n < 0.1 || n > 60) throw new Error(`Invalid page-wait "${v}". Use a number of minutes from 0.1 to 60.`);
+  return n;
+}
+
 export function parseTargetUrl(v: string | undefined): string {
   if (!v) throw new Error('target-url is required.');
   let u: URL;

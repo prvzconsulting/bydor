@@ -1,10 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MAX_PAGES_LIMIT = void 0;
+exports.PAGE_WAIT_MINUTES = exports.MAX_PAGES_LIMIT = void 0;
 exports.parseFailOn = parseFailOn;
 exports.parseHeaders = parseHeaders;
 exports.parseBasicAuth = parseBasicAuth;
 exports.parseMaxPages = parseMaxPages;
+exports.parsePageWait = parsePageWait;
 exports.parseTargetUrl = parseTargetUrl;
 exports.complianceFor = complianceFor;
 exports.parseFramework = parseFramework;
@@ -54,6 +55,17 @@ function parseMaxPages(v) {
     const n = Number(s);
     if (!Number.isInteger(n) || n < 1 || n > exports.MAX_PAGES_LIMIT)
         throw new Error(`Invalid max-pages "${v}". Use a whole number from 1 to ${exports.MAX_PAGES_LIMIT}.`);
+    return n;
+}
+/** Minutes to wait for one page to be checked. */
+exports.PAGE_WAIT_MINUTES = 2;
+function parsePageWait(v) {
+    const s = String(v ?? '').trim();
+    if (!s)
+        return exports.PAGE_WAIT_MINUTES;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0.1 || n > 60)
+        throw new Error(`Invalid page-wait "${v}". Use a number of minutes from 0.1 to 60.`);
     return n;
 }
 function parseTargetUrl(v) {

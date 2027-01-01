@@ -38,6 +38,7 @@ const node_util_1 = require("node:util");
 const fs = __importStar(require("node:fs"));
 const node_child_process_1 = require("node:child_process");
 const path = __importStar(require("node:path"));
+const readline = __importStar(require("node:readline/promises"));
 const html_reporter_1 = require("./html-reporter");
 const baseline_1 = require("./baseline");
 const baseline_text_1 = require("./baseline-text");
@@ -61,6 +62,7 @@ const USAGE = `Usage: bydor <url> --framework web [options]
   --auth user:pass       HTTP Basic Auth
   --fail-on <level>      critical (default) | warning | none
   --max-pages <n>        Pages to scan by following same-origin links (default 1)
+  --page-wait <minutes>  How long one page may take before it is skipped (default 2). In a terminal you are asked
   --page <address>       Also scan this address of the site (repeat for more). All listed ones are scanned
   --pages-file <file>    Addresses to scan, one per line
   --auth-state <path>    Playwright storageState JSON to scan behind a login
@@ -135,6 +137,22 @@ function openInBrowser(file) {
     (0, node_child_process_1.exec)(cmd, (err) => { if (err)
         console.error(`[bydor] could not open browser: ${err.message}`); });
 }
+/** No answer within a minute skips the page, so a scan left alone still ends. */
+async function askToWait(page) {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
+    try {
+        const answer = await rl.question(`[bydor] Wait how many more minutes for ${page}? Press Enter to skip it: `, { signal: AbortSignal.timeout(60_000) });
+        const minutes = Number(answer.trim());
+        return Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : 0;
+    }
+    catch {
+        process.stderr.write('\n');
+        return 0;
+    }
+    finally {
+        rl.close();
+    }
+}
 async function main() {
     const { values, positionals } = (0, node_util_1.parseArgs)({
         args: normalizeArgv(perfCommand(process.argv.slice(2))),
@@ -148,6 +166,7 @@ async function main() {
             html: { type: 'string' },
             pdf: { type: 'string' },
             'max-pages': { type: 'string' },
+            'page-wait': { type: 'string' },
             page: { type: 'string', multiple: true },
             'pages-file': { type: 'string' },
             openapi: { type: 'string' },
@@ -200,6 +219,9 @@ async function main() {
         extraHeaders: (0, options_1.parseHeaders)(values.headers),
         basicAuth: (0, options_1.parseBasicAuth)(values.auth),
         maxPages: (0, options_1.parseMaxPages)(values['max-pages']),
+        pageWait: (0, options_1.parsePageWait)(values['page-wait']),
+        // Only someone at a terminal can answer; a build machine skips the page.
+        askToWait: process.stdin.isTTY && process.stderr.isTTY && !process.env.CI ? askToWait : undefined,
         frameworks: (0, options_1.parseFramework)(values.framework),
         disabledChecks: (0, options_1.parseDisabledChecks)(values['disable-checks']),
         fast: values.fast,

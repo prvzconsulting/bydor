@@ -10,6 +10,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { ServerResponse } from 'node:http';
 import { compareWithBaseline, toBaseline } from '../src/baseline';
+import { parsePageWait } from '../src/options';
+import { waitOrSkip } from '../src/utils/async';
+import { parsePageWait } from '../src/options';
+import { waitOrSkip } from '../src/utils/async';
 import type { ScanResult } from '../src/types';
 import { html, scanRoutes, serve } from './helpers';
 
@@ -97,4 +101,40 @@ test('baseline: after an error page or a broken link, nothing on the page is cal
   const down = compareWithBaseline(await scan({ '/': ok('<a href="/checkout">c</a>'), '/checkout': answer(404) }), saved);
   const gone = down.baseline!.entries.filter((e) => e.state === 'not-found' && e.pages.includes('/checkout'));
   assert.deepEqual(gone, []);
+});
+
+const FROZEN = '<script>setTimeout(() => { for (;;); }, 300)</script>';
+
+test('a page that never finishes is skipped after the wait, said, and the rest of the scan carries on', async () => {
+  const r = await scan({ '/': ok(links), '/a': ok(FROZEN), '/b': ok('b') }, { pageWait: 0.1, fast: true });
+  const skipped = r.findings.find((f) => f.title === 'A page was not fully checked: it did not finish in time')!;
+  assert.ok(skipped.routes![0].endsWith('/a'));
+  assert.match(skipped.detail, /0\.1 minute/);
+  assert.equal(r.pages.length, 3);
+  assert.ok(passed(r).length, 'the other pages still pass');
+  assert.ok(r.findings.filter((f) => f.severity === 'pass').every((f) => !f.routes?.some((u) => u.endsWith('/a'))));
+});
+
+test('a start page that never finishes passes nothing', async () => {
+  const r = await scan({ '/': ok(FROZEN) }, { pageWait: 0.1, fast: true });
+  assert.match(r.findings.map((f) => f.title).join(), /did not finish in time/);
+  assert.deepEqual(passed(r), []);
+});
+
+test('waiting: more time is asked for only when the wait runs out, and work that finishes in it is kept', async () => {
+  const after = (ms: number) => new Promise<string>((done) => setTimeout(done, ms, 'done'));
+  const asked: number[] = [];
+  const ask = (more: number) => async (waited: number) => { asked.push(waited); return more; };
+  assert.deepEqual(await waitOrSkip(after(5), 200, ask(0)), { value: 'done' });
+  assert.deepEqual(asked, []);
+  assert.deepEqual(await waitOrSkip(after(120), 40, ask(2_000)), { value: 'done' });
+  assert.deepEqual(asked, [40]);
+  assert.deepEqual(await waitOrSkip(after(2_000), 30, ask(0)), { waitedMs: 30 });
+  assert.deepEqual(await waitOrSkip(after(2_000), 30), { waitedMs: 30 });
+  await assert.rejects(waitOrSkip(Promise.reject(new Error('boom')), 30), /boom/);
+});
+
+test('page-wait: minutes from 0.1 to 60, and 2 when not set', () => {
+  assert.deepEqual([parsePageWait(undefined), parsePageWait(''), parsePageWait('10'), parsePageWait(0.5)], [2, 2, 10, 0.5]);
+  for (const bad of ['0', '61', 'ten', '-1']) assert.throws(() => parsePageWait(bad), /Invalid page-wait/, bad);
 });

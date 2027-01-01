@@ -45,6 +45,7 @@ export const MUTANTS: Mutant[] = [
   M('core', "other-site-checked", 'src/scanner.ts', "new URL(final).origin !== crawlOrigin ? 'offsite'", "new URL(final).origin === 'never' ? 'offsite'", ['bad-answers'], "another site is judged"),
   M('core', "rate-limit-broken-link", 'src/checks/layout.ts', "main.mainStatus === 429 || (", "main.mainStatus === 0 || (", ['bad-answers'], "a rate limit is called a broken link"),
   M('core', "sign-in-unnoticed", 'src/scanner.ts', "(await hasVisiblePasswordField(main.page)) ? 'sign-in'", "false ? 'sign-in'", ['bad-answers'], "a lost sign-in is not noticed"),
+  M('core', 'page-never-skipped', 'src/scanner.ts', 'const wait = (opts.pageWait ?? PAGE_WAIT_MINUTES) * 60_000;', 'const wait = 3_600_000;', ['bad-answers'], 'a frozen page is waited for without limit'),
   M('core', "record-replay-reported", 'src/checks/layout.ts', "const own = (e: string) => !!v.ui5?.askedRecordReplay &&", "const own = (e: string) => false &&", ['every-page'], "our own request is reported as the site’s error"),
   M('core', "hipaa-all-warning", 'src/checks/hipaa-hygiene.ts', "if (ctx.authenticated || isPortalRoute(visit.url) || isPortalRoute(r.url)) patient.add(url);", "patient.add(url);", ['every-page'], "public pages are warnings"),
   M('core', "ignore-part-hides-all", 'src/config.ts', "return !some && patternMatches", "return patternMatches", ['every-page'], "ignoring one address hides the others"),

@@ -10,7 +10,7 @@
  */
 import { compareWithBaseline, parseBaseline, toBaseline, type Baseline } from './baseline';
 import { guidanceFor, type Guidance } from './guidance';
-import { parseBasicAuth, parseDisabledChecks, parseFramework, parseMaxPages, parseTargetUrl } from './options';
+import { parseBasicAuth, parseDisabledChecks, parseFramework, parseMaxPages, parsePageWait, parseTargetUrl } from './options';
 import { runScan as scanSite } from './scanner';
 import type { AuthOptions } from './auth';
 import { CATEGORIES, type BydorConfig, type Finding, type ScanResult, type Severity } from './types';
@@ -45,6 +45,8 @@ export interface ScanConfig {
   /** Desktop only, with a 5 second ceiling on stalled waits. For quick checks. */
   fast?: boolean;
   deadlineMs?: number;
+  /** Minutes to wait for one page to be checked before it is skipped. Default 2. */
+  pageWait?: number;
   /** A baseline saved from an earlier report's run, as the file's text or parsed. Findings are then marked new or known. */
   baseline?: string | Baseline;
   /** Name of a person who states the fixes are done. Shown only against places this scan did not recheck. */
@@ -155,6 +157,7 @@ export async function runScan(config: ScanConfig): Promise<ScanReport> {
     entryOrigins: config.entryOrigins,
     fast: config.fast,
     deadlineMs: config.deadlineMs,
+    pageWait: parsePageWait(config.pageWait),
     log: config.log,
     onPage: config.onPage,
   });
