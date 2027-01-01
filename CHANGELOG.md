@@ -1,6 +1,6 @@
 # Change log
 
-## 1.7.2 (not released)
+## 1.7.2 (2026-12-31)
 - Security headers are checked on every page loaded. A multi-page scan can report missing headers on inner pages.
 - An error, rate limit, refusal, redirect to another site or lost sign-in is reported as such. Those pages are not judged, and nothing is shown as passed when no page was received. A site that redirects to a different host name should be scanned at that address.
 - A rate limit on a linked page is reported as not checked, not as a broken link.
